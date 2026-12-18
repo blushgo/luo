@@ -13,7 +13,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "wireframe": "tsx scripts/wireframe.ts"
+    "wireframe": "tsx scripts/wireframe.ts",
+    "font": "tsx scripts/subset-font.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

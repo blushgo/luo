@@ -41,7 +41,7 @@ export const DIM = {
   /** 绞综放松线环时，顶端比"拉住绞经"的位置再低多少。 */
   slack: 0.3,
   /** 梭口上层的坡度：z 处的综提升到 shedSlope × z，各片综因此形成同一个清晰梭口。 */
-  shedSlope: 0.38,
+  shedSlope: 0.32,
 
   /** 梭道离织口的距离。 */
   zShuttle: 1.25,

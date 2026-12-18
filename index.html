@@ -2,11 +2,28 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="用三维动画讲清楚罗是怎么织出来的：绞经怎样从地经底下钻过去，又被纬线锁成孔。可比较二经绞纱、横罗、直罗、三经绞罗、四经绞罗和花罗。"
+    />
     <title>罗的织造</title>
+    <script>
+      // 在首次绘制前套用上次选的配色，避免闪一下。
+      try {
+        var t = localStorage.getItem('luo.theme');
+        if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <p style="max-width: 40em; margin: 3em auto; padding: 0 16px; font: 16px/1.6 sans-serif">
+        这个页面用 JavaScript 绘制一台三维织机，演示罗的织造过程。请开启 JavaScript 后刷新。
+      </p>
+    </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

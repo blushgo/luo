@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WEAVES, buildLoom, computeFrame } from '../src/core';
 import type { LoomState, WeaveId } from '../src/core';
-import { renderWireframe } from '../src/dev/wireframe';
+import { renderWireframe } from '../src/render/diagram';
 
 const outDir = join(process.cwd(), 'out', 'wireframe');
 mkdirSync(outDir, { recursive: true });

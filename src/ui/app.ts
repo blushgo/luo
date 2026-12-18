@@ -1,0 +1,909 @@
+import type { Content, StageFacts } from '../content/types';
+import {
+  STAGES,
+  WEAVES,
+  WEAVE_IDS,
+  advance,
+  buildLoom,
+  computeFrame,
+  createFrame,
+  initialState,
+  nextStage,
+  pickInfo,
+  prevStage,
+  stageSkipped,
+  startOf,
+} from '../core';
+import type { Frame, LoomModel, LoomState, Stage, WeaveId } from '../core';
+import { VIEW_IDS } from '../render/camera';
+import type { ViewId } from '../render/camera';
+import { LoomScene, webglAvailable } from '../render/scene';
+import type { PartId } from '../render/scene';
+import { h, icon } from './dom';
+import { LabelLayer } from './labels';
+import type { Rect } from './labels';
+import { formatRoute, parseRoute } from './route';
+import type { Route } from './route';
+import { load, save } from './storage';
+import { Tour } from './tour';
+
+type Mode = 'play' | 'pause' | 'step';
+
+/** 供端到端测试和性能测量使用的小接口，挂在 window.__luo 上。 */
+export interface LuoDebug {
+  /** 暂停并跳到指定状态。 */
+  seek(pick: number, stage: Stage, progress: number): void;
+  state(): LoomState & { weave: WeaveId; view: ViewId; mode: Mode };
+  /** 最近一秒内实际绘制的帧数。 */
+  fps(): number;
+  /** 最近若干帧里，模型计算加网格改写的平均耗时（毫秒）。 */
+  cpuMs(): number;
+  /** 是否有 WebGL 画面（否则是降级页）。 */
+  webgl: boolean;
+}
+
+declare global {
+  interface Window {
+    __luo?: LuoDebug;
+  }
+}
+
+const SPEED_MIN = 0.3;
+const SPEED_MAX = 3;
+
+/** 画布上要贴标签的部件，按"挤不下时谁优先"排序。 */
+const LABEL_ORDER: PartId[] = [
+  'fell',
+  'loop',
+  'doupA',
+  'doupB',
+  'backHeald',
+  'groundHeald',
+  'reed',
+  'sword',
+  'easer',
+  'shuttle',
+  'roller',
+  'backBeam',
+];
+
+export class App {
+  private readonly models = new Map<WeaveId, LoomModel>();
+  private model!: LoomModel;
+  private frame!: Frame;
+  private state!: LoomState;
+  private route: Route;
+  private mode: Mode;
+  private stepTarget: LoomState | null = null;
+  private speed: number;
+  private labelsOn = true;
+  private highlightOn = false;
+  private readonly reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private scene: LoomScene | null = null;
+  private raf = 0;
+  private last = 0;
+  private shownKey = '';
+  private frames: number[] = [];
+  private cpu: number[] = [];
+  private popOpener: HTMLElement | null = null;
+  private tour: Tour | null = null;
+  private size: [number, number] = [1, 1];
+  private blocked: Rect[] = [];
+
+  // —— DOM ——
+  private readonly viewport: HTMLElement;
+  private readonly canvas = h('canvas', { class: 'viewport__canvas', role: 'img' });
+  private readonly sceneDesc = h('p', { class: 'sr-only', id: 'scene-desc' });
+  private readonly labels: LabelLayer;
+  private readonly fsBtn: HTMLButtonElement;
+  private readonly pop: HTMLElement;
+  private readonly popTitle = h('h2', { class: 'pop__title', id: 'pop-title' });
+  private readonly popBody = h('p', { class: 'pop__body' });
+  private readonly popClose: HTMLButtonElement;
+  private readonly fallback = h('div', { class: 'fallback', hidden: true });
+  private readonly lost = h('p', { class: 'viewport__lost', role: 'status', hidden: true });
+  private readonly stepBtns = new Map<Stage, HTMLButtonElement>();
+  private readonly captionEl = h('p', { class: 'caption__title' });
+  private readonly explainEl = h('p', { class: 'caption__body' });
+  private readonly playBtn: HTMLButtonElement;
+  private readonly playLabel = h('span');
+  private readonly nextBtn: HTMLButtonElement;
+  private readonly speedOut = h('output', { class: 'speed__value', for: 'speed' });
+  private readonly weaveBtns = new Map<WeaveId, HTMLButtonElement>();
+  private readonly viewBtns = new Map<ViewId, HTMLButtonElement>();
+  private readonly introEl = h('p', { class: 'weave-intro' });
+  private readonly watchEl = h('p');
+  private readonly mechEl = h('p');
+  private readonly labelsBtn: HTMLButtonElement;
+  private readonly highlightBtn: HTMLButtonElement;
+  private readonly themeBtn: HTMLButtonElement;
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly t: Content,
+  ) {
+    document.documentElement.lang = t.lang;
+    this.route = parseRoute(window.location.hash);
+    const storedSpeed = Number(load('speed'));
+    this.speed =
+      storedSpeed >= SPEED_MIN && storedSpeed <= SPEED_MAX ? Math.round(storedSpeed * 10) / 10 : 1;
+    this.mode = this.reduced ? 'pause' : 'play';
+
+    // —— 画面 ——
+    this.labels = new LabelLayer((id, opener) => this.openPart(id, opener));
+    this.fsBtn = h('button', {
+      class: 'icon-btn viewport__fs',
+      type: 'button',
+      onClick: () => this.toggleMax(),
+    });
+    this.popClose = h(
+      'button',
+      {
+        class: 'icon-btn pop__close',
+        type: 'button',
+        'aria-label': t.viewport.close,
+        onClick: () => this.closePart(),
+      },
+      icon('close'),
+    );
+    this.pop = h(
+      'div',
+      { class: 'pop', role: 'dialog', 'aria-labelledby': 'pop-title', hidden: true },
+      this.popClose,
+      this.popTitle,
+      this.popBody,
+    );
+    const legendItem = (part: PartId, cls: string, text: string): HTMLButtonElement => {
+      const b = h(
+        'button',
+        { class: 'legend__item', type: 'button', onClick: () => this.openPart(part, b) },
+        h('span', { class: `swatch swatch--${cls}`, 'aria-hidden': 'true' }),
+        text,
+      );
+      return b;
+    };
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    this.canvas.setAttribute('aria-label', t.viewport.label);
+    this.canvas.setAttribute('aria-describedby', 'scene-desc');
+    this.viewport = h(
+      'div',
+      { class: 'viewport', id: 'viewport' },
+      this.canvas,
+      this.sceneDesc,
+      this.labels.el,
+      h(
+        'div',
+        { class: 'legend', role: 'group', 'aria-label': t.legend.label },
+        legendItem('groundWarp', 'ground', t.legend.ground),
+        legendItem('doupWarp', 'doup', t.legend.doup),
+        legendItem('weft', 'weft', t.legend.weft),
+      ),
+      this.fsBtn,
+      h(
+        'p',
+        { class: 'viewport__hint', 'aria-hidden': 'true' },
+        coarse ? t.hint.touch : t.hint.mouse,
+      ),
+      this.lost,
+      this.fallback,
+      this.pop,
+    );
+
+    // —— 步骤条与说明 ——
+    const steps = h('ol', { class: 'steps', 'aria-label': t.stepsLabel });
+    STAGES.forEach((stage, i) => {
+      const b = h(
+        'button',
+        { class: 'step', type: 'button', onClick: () => this.jumpTo(stage) },
+        h('span', { class: 'step__no', 'aria-hidden': 'true' }, String(i + 1)),
+        h('span', { class: 'step__name' }, t.stages[stage]),
+      );
+      this.stepBtns.set(stage, b);
+      steps.append(h('li', null, b));
+    });
+    const caption = h(
+      'div',
+      { class: 'caption', 'aria-live': 'polite', 'aria-atomic': 'true' },
+      this.captionEl,
+      this.explainEl,
+    );
+
+    // —— 操作卡片 ——
+    this.playBtn = h(
+      'button',
+      { class: 'btn btn--primary btn--play', type: 'button', onClick: () => this.togglePlay() },
+      icon('play'),
+      this.playLabel,
+    );
+    this.nextBtn = h(
+      'button',
+      {
+        class: 'btn',
+        type: 'button',
+        'aria-keyshortcuts': 'ArrowRight',
+        onClick: () => this.next(),
+      },
+      t.transport.next,
+      icon('next'),
+    );
+    const prevBtn = h(
+      'button',
+      {
+        class: 'btn',
+        type: 'button',
+        'aria-keyshortcuts': 'ArrowLeft',
+        onClick: () => this.prev(),
+      },
+      icon('prev'),
+      t.transport.prev,
+    );
+    const speedInput = h('input', {
+      class: 'speed__range',
+      id: 'speed',
+      type: 'range',
+      min: SPEED_MIN,
+      max: SPEED_MAX,
+      step: 0.1,
+      value: this.speed,
+      onInput: () => this.setSpeed(Number(speedInput.value)),
+    });
+    const segment = <T extends string>(
+      label: string,
+      ids: readonly T[],
+      name: (id: T) => string,
+      store: Map<T, HTMLButtonElement>,
+      pick: (id: T) => void,
+      shortcut?: (i: number) => string,
+    ): HTMLElement => {
+      const group = h('div', { class: 'seg', role: 'group', 'aria-label': label });
+      ids.forEach((id, i) => {
+        const b = h(
+          'button',
+          {
+            class: 'seg__btn',
+            type: 'button',
+            'aria-pressed': 'false',
+            'aria-keyshortcuts': shortcut?.(i),
+            onClick: () => pick(id),
+          },
+          name(id),
+        );
+        store.set(id, b);
+        group.append(b);
+      });
+      return h('div', { class: 'field' }, h('h2', { class: 'field__label' }, label), group);
+    };
+    this.labelsBtn = h(
+      'button',
+      {
+        class: 'seg__btn',
+        type: 'button',
+        'aria-pressed': 'true',
+        onClick: () => this.setLabels(!this.labelsOn),
+      },
+      t.toggles.labels,
+    );
+    this.highlightBtn = h(
+      'button',
+      {
+        class: 'seg__btn',
+        type: 'button',
+        'aria-pressed': 'false',
+        onClick: () => this.setHighlight(!this.highlightOn),
+      },
+      t.toggles.highlight,
+    );
+    const controls = h(
+      'section',
+      { class: 'card controls', id: 'controls' },
+      h(
+        'div',
+        { class: 'transport' },
+        h(
+          'div',
+          { class: 'transport__btns', role: 'group', 'aria-label': t.transport.label },
+          prevBtn,
+          this.playBtn,
+          this.nextBtn,
+        ),
+        h(
+          'div',
+          { class: 'speed' },
+          h('label', { class: 'speed__label', for: 'speed' }, t.transport.speed),
+          speedInput,
+          this.speedOut,
+        ),
+      ),
+      segment(
+        t.weaveLabel,
+        WEAVE_IDS,
+        (id) => t.weaves[id].name,
+        this.weaveBtns,
+        (id) => this.navigate({ weave: id, view: this.route.view }),
+        (i) => String(i + 1),
+      ),
+      this.introEl,
+      segment(
+        t.viewLabel,
+        VIEW_IDS,
+        (id) => t.views[id],
+        this.viewBtns,
+        (id) => this.navigate({ weave: this.route.weave, view: id }),
+      ),
+      h(
+        'div',
+        { class: 'field field--toggles' },
+        h('div', { class: 'seg' }, this.labelsBtn, this.highlightBtn),
+      ),
+    );
+
+    // —— 页面骨架 ——
+    this.themeBtn = h('button', {
+      class: 'icon-btn',
+      type: 'button',
+      onClick: () => this.toggleTheme(),
+    });
+    const a = t.about;
+    const about = h(
+      'footer',
+      { class: 'about' },
+      h('h2', { class: 'about__title' }, a.title),
+      h('p', null, a.lead),
+      h('ul', null, ...a.simplifications.map((s) => h('li', null, s))),
+      h('h3', null, a.heritageTitle),
+      h('p', null, a.heritage),
+      a.references.length > 0 && h('h3', null, a.referencesTitle),
+      a.references.length > 0 &&
+        h(
+          'ol',
+          { class: 'about__refs' },
+          ...a.references.map((r) =>
+            h(
+              'li',
+              null,
+              r.text,
+              r.url ? ' ' : null,
+              r.url ? h('a', { href: r.url, rel: 'noopener' }, r.url) : null,
+            ),
+          ),
+        ),
+      h('h3', null, a.shortcutsTitle),
+      h('p', null, a.shortcuts),
+    );
+    const page = h(
+      'div',
+      { class: 'page' },
+      h('a', { class: 'skip', href: '#controls' }, t.skipToControls),
+      h(
+        'header',
+        { class: 'masthead' },
+        h(
+          'div',
+          null,
+          h('h1', { class: 'masthead__title' }, t.title),
+          h('p', { class: 'masthead__sub' }, t.subtitle),
+        ),
+        this.themeBtn,
+      ),
+      h(
+        'main',
+        { class: 'layout' },
+        h('div', { class: 'layout__stage' }, this.viewport, steps, caption),
+        h(
+          'div',
+          { class: 'layout__side' },
+          controls,
+          h(
+            'div',
+            { class: 'cards' },
+            h(
+              'section',
+              { class: 'card' },
+              h('h2', { class: 'card__title' }, t.cards.watch),
+              this.watchEl,
+            ),
+            h(
+              'section',
+              { class: 'card' },
+              h('h2', { class: 'card__title' }, t.cards.mechanism),
+              this.mechEl,
+            ),
+          ),
+        ),
+      ),
+      about,
+    );
+    this.root.replaceChildren(page);
+
+    // —— 三维场景（失败则走降级页）——
+    if (webglAvailable()) {
+      try {
+        const scene = new LoomScene(this.canvas);
+        scene.rig.onChange = () => {
+          scene.invalidate();
+          this.schedule();
+        };
+        scene.rig.onInteract = () => this.tour?.notify('rotate');
+        scene.rig.onTap = (x, y) => {
+          const r = this.canvas.getBoundingClientRect();
+          const part = scene.pick(x - r.left, y - r.top);
+          if (part) this.openPart(part, null);
+          else this.closePart();
+        };
+        scene.onLayout = () =>
+          this.labels.update(scene.labelAnchors(), this.size[0], this.size[1], this.blocked);
+        scene.onContextLost = () => {
+          this.lost.textContent = t.fallback.lost;
+          this.lost.hidden = false;
+        };
+        scene.onContextRestored = () => {
+          this.lost.hidden = true;
+          this.schedule();
+        };
+        this.scene = scene;
+      } catch {
+        this.scene = null;
+      }
+    }
+    if (!this.scene) {
+      this.mode = 'pause';
+      this.viewport.classList.add('viewport--fallback');
+      this.fallback.hidden = false;
+      this.labels.setShown(false);
+    }
+
+    new ResizeObserver(() => this.resize()).observe(this.viewport);
+    window.addEventListener('hashchange', () =>
+      this.applyRoute(parseRoute(window.location.hash), true),
+    );
+    document.addEventListener('keydown', (e) => this.onKey(e));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        cancelAnimationFrame(this.raf);
+        this.raf = 0;
+        this.last = 0;
+      } else {
+        this.schedule();
+      }
+    });
+    document.addEventListener('fullscreenchange', () => this.syncMax());
+
+    this.setSpeed(this.speed);
+    this.syncTheme();
+    this.syncMax();
+    this.resize();
+    this.setWeave(this.route.weave);
+    this.setView(this.route.view, false);
+    this.syncMode();
+
+    if (this.scene && load('tour') !== '1') {
+      const healdBtn = this.viewBtns.get('heald');
+      if (healdBtn) {
+        this.tour = new Tour(t, page, [this.viewport, this.nextBtn, healdBtn], () => {
+          save('tour', '1');
+          this.tour = null;
+        });
+        this.tour.start();
+      }
+    }
+
+    window.__luo = {
+      seek: (pick, stage, progress) => {
+        this.mode = 'pause';
+        this.stepTarget = null;
+        this.state = { pick, stage, progress };
+        this.syncMode();
+        this.applyState();
+        this.schedule();
+      },
+      state: () => ({
+        ...this.state,
+        weave: this.route.weave,
+        view: this.route.view,
+        mode: this.mode,
+      }),
+      fps: () => this.frames.length,
+      cpuMs: () => this.cpu.reduce((s, v) => s + v, 0) / Math.max(1, this.cpu.length),
+      webgl: this.scene !== null,
+    };
+  }
+
+  // ———————————————————— 状态切换 ————————————————————
+
+  /** 用户操作引起的切换：写进地址栏（产生历史记录），再由 hashchange 统一生效。 */
+  private navigate(route: Route): void {
+    const hash = formatRoute(route);
+    if (window.location.hash === hash) this.applyRoute(route, true);
+    else window.location.hash = hash;
+  }
+
+  private applyRoute(route: Route, animate: boolean): void {
+    const weaveChanged = route.weave !== this.route.weave;
+    const viewChanged = route.view !== this.route.view;
+    this.route = route;
+    if (weaveChanged) this.setWeave(route.weave);
+    if (weaveChanged || viewChanged) this.setView(route.view, animate && !weaveChanged);
+    if (viewChanged && route.view === 'heald') this.tour?.notify('heald');
+  }
+
+  private setWeave(id: WeaveId): void {
+    let model = this.models.get(id);
+    if (!model) {
+      model = buildLoom(WEAVES[id]());
+      this.models.set(id, model);
+    }
+    this.model = model;
+    this.frame = createFrame(model);
+    this.state = initialState(model);
+    this.stepTarget = null;
+    if (this.mode === 'step') this.mode = 'pause';
+    this.closePart();
+
+    const { t } = this;
+    const copy = t.weaves[id];
+    this.introEl.textContent = copy.intro;
+    this.watchEl.textContent = copy.watch;
+    this.mechEl.textContent = copy.mechanism;
+    document.title = t.docTitle(copy.name);
+    for (const [key, b] of this.weaveBtns) b.setAttribute('aria-pressed', String(key === id));
+
+    this.scene?.setModel(model);
+    const kinds = new Set(model.shafts.map((s) => s.kind));
+    const has: Record<string, boolean> = {
+      reed: model.weave.beater === 'reed',
+      sword: model.weave.beater === 'sword',
+      doupA: kinds.has('doupA'),
+      doupB: kinds.has('doupB'),
+      loop: model.loops.length > 0,
+      groundHeald: kinds.has('ground'),
+      backHeald: kinds.has('back'),
+    };
+    this.labels.setParts(
+      LABEL_ORDER.filter((p) => has[p] ?? true).map((p) => ({ id: p, name: this.partName(p) })),
+    );
+    this.applyHighlight();
+    this.syncMode();
+    this.applyState(true);
+    this.schedule();
+  }
+
+  private partName(id: PartId): string {
+    const paired = this.model.shafts.some((s) => s.kind === 'doupB');
+    return id === 'doupA' && paired ? this.t.pairedDoupName : this.t.parts[id].name;
+  }
+
+  private setView(view: ViewId, animate: boolean): void {
+    for (const [key, b] of this.viewBtns) b.setAttribute('aria-pressed', String(key === view));
+    this.scene?.setView(view, animate && !this.reduced);
+    this.describe();
+    this.schedule();
+  }
+
+  private setSpeed(v: number): void {
+    this.speed = Math.min(SPEED_MAX, Math.max(SPEED_MIN, Math.round(v * 10) / 10));
+    const text = this.t.transport.speedValue(this.speed);
+    this.speedOut.textContent = text;
+    document.getElementById('speed')?.setAttribute('aria-valuetext', text);
+    save('speed', String(this.speed));
+  }
+
+  private setLabels(on: boolean): void {
+    this.labelsOn = on;
+    this.labelsBtn.setAttribute('aria-pressed', String(on));
+    this.labels.setShown(on && this.scene !== null);
+    this.scene?.invalidate();
+    this.schedule();
+  }
+
+  private setHighlight(on: boolean): void {
+    this.highlightOn = on;
+    this.highlightBtn.setAttribute('aria-pressed', String(on));
+    this.applyHighlight();
+    this.schedule();
+  }
+
+  /** 高亮哪一组：取中间那个真的会绞的组，连同它绕过的地经。 */
+  private applyHighlight(): void {
+    if (!this.highlightOn) {
+      this.scene?.setHighlight(null);
+      return;
+    }
+    const groups = this.model.weave.groups.filter(
+      (g) => g.wrapLeft.length + g.wrapRight.length > 0,
+    );
+    const g = groups[Math.floor(groups.length / 2)];
+    this.scene?.setHighlight(
+      g ? new Set([g.doup, ...g.grounds, ...g.wrapLeft, ...g.wrapRight]) : null,
+    );
+  }
+
+  // ———————————————————— 播放 ————————————————————
+
+  private togglePlay(): void {
+    this.mode = this.mode === 'pause' ? 'play' : 'pause';
+    this.stepTarget = null;
+    this.syncMode();
+    this.schedule();
+  }
+
+  /** 下一步：把当前阶段走完，停在下一个阶段的开头。 */
+  private next(): void {
+    this.tour?.notify('next');
+    this.stepTarget = nextStage(this.model, this.state);
+    if (this.scene && !this.reduced) {
+      this.mode = 'step';
+    } else {
+      // 没有动画可看（降级页或用户要求减少动态）时直接跳过去。
+      this.state = this.stepTarget;
+      this.stepTarget = null;
+      this.mode = 'pause';
+      this.applyState();
+    }
+    this.syncMode();
+    this.schedule();
+  }
+
+  private prev(): void {
+    this.mode = 'pause';
+    this.stepTarget = null;
+    this.state = prevStage(this.model, this.state);
+    this.syncMode();
+    this.applyState();
+    this.schedule();
+  }
+
+  private jumpTo(stage: Stage): void {
+    if (stageSkipped(this.model, this.state.pick, stage)) return;
+    if (this.mode === 'step') this.mode = 'pause';
+    this.stepTarget = null;
+    this.state = startOf(this.model, this.state.pick, stage);
+    this.syncMode();
+    this.applyState();
+    this.schedule();
+  }
+
+  private syncMode(): void {
+    const playing = this.mode === 'play';
+    this.playLabel.textContent = playing ? this.t.transport.pause : this.t.transport.play;
+    this.playBtn.querySelector('svg')?.replaceWith(icon(playing ? 'pause' : 'play'));
+    this.playBtn.setAttribute('aria-keyshortcuts', 'Space');
+  }
+
+  private schedule(): void {
+    if (this.raf || document.hidden) return;
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private readonly tick = (now: number): void => {
+    this.raf = 0;
+    const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
+    this.last = now;
+    let again = false;
+    if (this.mode !== 'pause') {
+      const before = this.state;
+      const target = this.stepTarget;
+      const after = advance(this.model, before, dt * this.speed);
+      if (target && (after.stage !== before.stage || after.pick !== before.pick)) {
+        this.state = target;
+        this.stepTarget = null;
+        this.mode = 'pause';
+        this.syncMode();
+      } else {
+        this.state = after;
+      }
+      this.applyState();
+      again = this.mode !== 'pause';
+    }
+    const scene = this.scene;
+    if (scene) {
+      if (scene.rig.animating) {
+        scene.rig.tick(dt);
+        again = true;
+      }
+      if (scene.render()) {
+        this.frames.push(now);
+        while (this.frames.length && now - (this.frames[0] as number) > 1000) this.frames.shift();
+      }
+    }
+    if (again) this.schedule();
+    else this.last = 0;
+  };
+
+  /** 把当前状态算成一帧，交给场景，并在阶段变化时更新文字。 */
+  private applyState(force = false): void {
+    const t0 = performance.now();
+    computeFrame(this.model, this.state, this.frame);
+    this.scene?.update(this.frame);
+    this.cpu.push(performance.now() - t0);
+    if (this.cpu.length > 120) this.cpu.shift();
+
+    const { pick, stage, progress } = this.state;
+    const key = `${this.route.weave}:${pick}:${stage}`;
+    const current = this.stepBtns.get(stage);
+    current?.style.setProperty('--p', progress.toFixed(3));
+    if (key === this.shownKey && !force) return;
+    this.shownKey = key;
+    for (const [id, b] of this.stepBtns) {
+      const skipped = stageSkipped(this.model, pick, id);
+      b.classList.toggle('is-current', id === stage);
+      b.classList.toggle('is-skipped', skipped);
+      if (id === stage) b.setAttribute('aria-current', 'step');
+      else b.removeAttribute('aria-current');
+      if (skipped) {
+        b.setAttribute('aria-disabled', 'true');
+        b.title = this.t.stepSkipped;
+      } else {
+        b.removeAttribute('aria-disabled');
+        b.removeAttribute('title');
+      }
+    }
+    this.captionEl.textContent = this.t.caption(pick + 1, stage);
+    this.explainEl.textContent = this.t.explain[stage](this.facts(pick));
+    this.describe();
+    if (!this.scene) void this.drawFallback();
+  }
+
+  private facts(pick: number): StageFacts {
+    const info = pickInfo(this.model, pick);
+    const { model } = this;
+    return {
+      pullA: info.twist.pullA,
+      pullB: info.twist.pullB,
+      releaseA: info.twist.releaseA,
+      releaseB: info.twist.releaseB,
+      stay: info.stay,
+      liftDoupA: info.lift.doupA,
+      liftDoupB: info.lift.doupB,
+      liftBack: info.lift.back,
+      liftGround: info.lift.ground,
+      crossing: !stageSkipped(model, pick, 'twist'),
+      twoDoupHealds: model.shafts.some((s) => s.kind === 'doupB'),
+      individual: model.shafts.some((s) => s.individual),
+      sword: model.weave.beater === 'sword',
+    };
+  }
+
+  /** 画布的文字替代：组织、阶段和说明，放在 DOM 里给读屏软件。 */
+  private describe(): void {
+    const { t } = this;
+    this.sceneDesc.textContent = t.viewport.describe(
+      t.weaves[this.route.weave].name,
+      this.captionEl.textContent ?? '',
+      this.explainEl.textContent ?? '',
+      t.views[this.route.view],
+    );
+  }
+
+  // ———————————————————— 画面周边 ————————————————————
+
+  private resize(): void {
+    const w = this.viewport.clientWidth;
+    const hgt = this.viewport.clientHeight;
+    if (!w || !hgt) return;
+    this.size = [w, hgt];
+    // 图例、全屏按钮和操作提示占掉的角落，标签要让开。
+    const box = this.viewport.getBoundingClientRect();
+    this.blocked = [
+      ...this.viewport.querySelectorAll('.legend, .viewport__fs, .viewport__hint'),
+    ].map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left - box.left, r.top - box.top, r.width, r.height];
+    });
+    this.scene?.resize(w, hgt);
+    // 尺寸变了要立刻重画，否则画布会闪一下空白。
+    this.scene?.render();
+  }
+
+  private openPart(id: PartId, opener: HTMLElement | null): void {
+    this.popTitle.textContent = this.partName(id);
+    this.popBody.textContent = this.t.parts[id].body;
+    this.pop.hidden = false;
+    this.viewport.classList.add('has-pop');
+    this.popOpener = opener;
+    if (opener) this.popClose.focus({ preventScroll: true });
+  }
+
+  private closePart(): void {
+    if (this.pop.hidden) return;
+    const hadFocus = this.pop.contains(document.activeElement);
+    this.pop.hidden = true;
+    this.viewport.classList.remove('has-pop');
+    if (hadFocus && this.popOpener?.isConnected) this.popOpener.focus({ preventScroll: true });
+    this.popOpener = null;
+  }
+
+  private toggleMax(): void {
+    const el = this.viewport;
+    if (document.fullscreenElement === el) {
+      void document.exitFullscreen();
+    } else if (el.classList.contains('is-max')) {
+      el.classList.remove('is-max');
+      this.syncMax();
+    } else if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen().catch(() => {
+        el.classList.add('is-max');
+        this.syncMax();
+      });
+    } else {
+      // iPhone 的 Safari 不支持元素全屏：用铺满视口代替。
+      el.classList.add('is-max');
+      this.syncMax();
+    }
+  }
+
+  private syncMax(): void {
+    const max =
+      document.fullscreenElement === this.viewport || this.viewport.classList.contains('is-max');
+    document.body.classList.toggle('no-scroll', this.viewport.classList.contains('is-max'));
+    const label = max ? this.t.viewport.exitFullscreen : this.t.viewport.fullscreen;
+    this.fsBtn.setAttribute('aria-label', label);
+    this.fsBtn.title = label;
+    this.fsBtn.replaceChildren(icon(max ? 'shrink' : 'expand'));
+  }
+
+  private toggleTheme(): void {
+    const dark = this.isDark();
+    document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+    save('theme', dark ? 'light' : 'dark');
+    this.syncTheme();
+  }
+
+  private isDark(): boolean {
+    const set = document.documentElement.dataset.theme;
+    if (set === 'dark' || set === 'light') return set === 'dark';
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+  }
+
+  private syncTheme(): void {
+    const dark = this.isDark();
+    const label = dark ? this.t.theme.toLight : this.t.theme.toDark;
+    this.themeBtn.setAttribute('aria-label', label);
+    this.themeBtn.title = label;
+    this.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
+  }
+
+  private async drawFallback(): Promise<void> {
+    const { t } = this;
+    const weave = this.route.weave;
+    const { renderWireframe } = await import('../render/diagram');
+    if (weave !== this.route.weave) return;
+    const svg = renderWireframe(this.model, this.frame, { view: 'iso', width: 900, parts: true });
+    const img = h('img', {
+      class: 'fallback__img',
+      alt: t.fallback.diagramAlt(t.weaves[weave].name),
+      src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+    });
+    this.fallback.replaceChildren(
+      h('h2', { class: 'fallback__title' }, t.fallback.title),
+      h('p', { class: 'fallback__text' }, t.fallback.noWebgl),
+      img,
+    );
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const el = e.target instanceof HTMLElement ? e.target : null;
+    const tag = el?.tagName ?? '';
+    const field = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (e.key === 'Escape') {
+      if (this.viewport.classList.contains('is-max')) this.toggleMax();
+      else this.closePart();
+      return;
+    }
+    if (e.key === ' ' || e.code === 'Space') {
+      // 焦点在按钮上时，空格本来就是"按下这个按钮"，不抢。
+      if (field || tag === 'BUTTON' || tag === 'A') return;
+      e.preventDefault();
+      this.togglePlay();
+    } else if (e.key === 'ArrowRight' && !field) {
+      e.preventDefault();
+      this.next();
+    } else if (e.key === 'ArrowLeft' && !field) {
+      e.preventDefault();
+      this.prev();
+    } else if (/^[1-7]$/.test(e.key) && !e.shiftKey) {
+      const id = WEAVE_IDS[Number(e.key) - 1];
+      if (id) this.navigate({ weave: id, view: this.route.view });
+    }
+  }
+}

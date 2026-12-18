@@ -1,0 +1,131 @@
+/**
+ * 文案表的结构。所有语言都要实现 {@link Content}；
+ * 这里的键与 core / render 里的标识符一一对应，但不直接依赖它们，
+ * 这样文案层可以单独翻译、单独检查。
+ */
+
+export type StageKey = 'twist' | 'shed' | 'insert' | 'beat' | 'takeup';
+export type ViewKey = 'all' | 'fell' | 'heald' | 'side' | 'top';
+export type WeaveKey =
+  'gauze' | 'hengluo3' | 'hengluo5' | 'zhiluo' | 'sanjing' | 'sijing' | 'hualuo';
+export type PartKey =
+  | 'roller'
+  | 'fell'
+  | 'reed'
+  | 'sword'
+  | 'doupA'
+  | 'doupB'
+  | 'loop'
+  | 'groundHeald'
+  | 'backHeald'
+  | 'backBeam'
+  | 'easer'
+  | 'shuttle'
+  | 'weft'
+  | 'groundWarp'
+  | 'doupWarp';
+
+/** 生成"哪片综在动、为什么"这句话所需的事实，由界面从模型里取出。 */
+export interface StageFacts {
+  /** 本梭绞转阶段：绞综甲 / 乙是否拽线、是否放线。 */
+  pullA: boolean;
+  pullB: boolean;
+  releaseA: boolean;
+  releaseB: boolean;
+  /** 有的绞经换边、有的不换。 */
+  stay: boolean;
+  /** 本梭开口时各片综是否上提。 */
+  liftDoupA: boolean;
+  liftDoupB: boolean;
+  liftBack: boolean;
+  liftGround: boolean;
+  /** 这一梭之前有绞口要滑到织口。 */
+  crossing: boolean;
+  /** 这种组织有甲、乙两套绞综。 */
+  twoDoupHealds: boolean;
+  /** 综丝逐根控制（花罗）。 */
+  individual: boolean;
+  /** 用打纬刀而不是筘。 */
+  sword: boolean;
+}
+
+export interface Reference {
+  /** 作者、书名、出版信息，按原文语言书写。 */
+  text: string;
+  /** 可公开访问的链接（没有就不写）。 */
+  url?: string;
+}
+
+export interface Content {
+  /** BCP 47 语言标签，写到 <html lang>。 */
+  lang: string;
+  title: string;
+  subtitle: string;
+  docTitle: (weave: string) => string;
+  skipToControls: string;
+  legend: { label: string; ground: string; doup: string; weft: string };
+  hint: { mouse: string; touch: string };
+  viewport: {
+    label: string;
+    fullscreen: string;
+    exitFullscreen: string;
+    close: string;
+    describe: (weave: string, caption: string, detail: string, view: string) => string;
+  };
+  stages: Record<StageKey, string>;
+  stepsLabel: string;
+  stepSkipped: string;
+  /** 第一行："第 N 梭 · 阶段名"。pick 从 1 数起。 */
+  caption: (pick: number, stage: StageKey) => string;
+  /** 第二行：一句话说明此刻哪片综在动、为什么。 */
+  explain: Record<StageKey, (facts: StageFacts) => string>;
+  transport: {
+    label: string;
+    play: string;
+    pause: string;
+    next: string;
+    prev: string;
+    speed: string;
+    speedValue: (v: number) => string;
+  };
+  weaveLabel: string;
+  weaves: Record<WeaveKey, { name: string; intro: string; watch: string; mechanism: string }>;
+  viewLabel: string;
+  views: Record<ViewKey, string>;
+  toggles: { labels: string; highlight: string };
+  theme: { toLight: string; toDark: string };
+  cards: { watch: string; mechanism: string };
+  parts: Record<PartKey, { name: string; body: string }>;
+  /** 有甲、乙两套绞综时，第一套的名字。 */
+  pairedDoupName: string;
+  tour: {
+    label: string;
+    steps: [TourStep, TourStep, TourStep];
+    progress: (i: number, n: number) => string;
+    next: string;
+    done: string;
+    skip: string;
+  };
+  fallback: {
+    title: string;
+    noWebgl: string;
+    lost: string;
+    diagramAlt: (weave: string) => string;
+  };
+  about: {
+    title: string;
+    lead: string;
+    simplifications: string[];
+    heritageTitle: string;
+    heritage: string;
+    referencesTitle: string;
+    references: Reference[];
+    shortcutsTitle: string;
+    shortcuts: string;
+  };
+}
+
+export interface TourStep {
+  title: string;
+  body: string;
+}
