@@ -39,6 +39,8 @@ npm run e2e:update   # 画面有意改动后，重新生成截图基线
 | `npm run font`      | 标题文字变了以后，重新生成标题字体子集（见下面“字体”）             |
 | `npm run format`    | Prettier 格式化                                                    |
 
+`e2e:update` 只会改写超出容差的截图；想整套重拍，先删掉 `tests/e2e/baselines/` 再运行。
+
 `.github/workflows/ci.yml` 在每次推送和 PR 上依次执行：安装、`check`、`build`、首屏体积检查、`e2e`。
 
 ## 目录
