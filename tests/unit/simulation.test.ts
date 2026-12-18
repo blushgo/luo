@@ -1,0 +1,206 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DIM,
+  STAGES,
+  advance,
+  computeFrame,
+  createFrame,
+  initialState,
+  nextStage,
+} from '../../src/core';
+import type { Frame, LoomModel, LoomState, Stage } from '../../src/core';
+import { maxPointShift, polylineDistance, polylineDistanceBrute } from './helpers/geometry';
+import { WEAVE_IDS, loomOf } from './helpers/sim';
+
+const FPS = 60;
+const SECONDS = 60;
+/** 相邻两帧（1/60 秒）之间，经线和线环上任一点允许的最大位移。 */
+const MAX_WARP_STEP = 0.1;
+/** 纬线的阈值更大：投纬时纬线头跟着梭子飞。 */
+const MAX_WEFT_STEP = 0.2;
+
+function hasNaN(frame: Frame, model: LoomModel): boolean {
+  const bad = (a: Float32Array) => a.some((v) => !Number.isFinite(v));
+  if (frame.warps.some(bad) || frame.loops.some(bad) || bad(frame.wireY)) {
+    return true;
+  }
+  for (let i = 0; i < frame.weftCount; i++) if (bad(frame.wefts[i] as Float32Array)) return true;
+  const scalars = [frame.beaterZ, frame.beaterIn, frame.easerZ, frame.advance, frame.shuttle.x];
+  return scalars.some((v) => !Number.isFinite(v)) || model.ends.length !== frame.warps.length;
+}
+
+/** 可能靠近的经线对：原位相距不超过一个组距多一点。 */
+function nearPairs(model: LoomModel): [number, number][] {
+  const pairs: [number, number][] = [];
+  for (let a = 0; a < model.ends.length; a++) {
+    for (let b = a + 1; b < model.ends.length; b++) {
+      const ea = model.ends[a];
+      const eb = model.ends[b];
+      if (!ea || !eb) continue;
+      const lo = Math.max(ea.slots[0], eb.slots[0]);
+      const hi = Math.min(ea.slots[2], eb.slots[2]);
+      if (lo - hi < 0.4) pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
+  const model = loomOf(id);
+  const pairs = nearPairs(model);
+
+  it('坐标无 NaN；任意两根经线中心距不小于半径之和；相邻两帧不跳变', () => {
+    let state = initialState(model);
+    let prev = computeFrame(model, state, createFrame(model));
+    let cur = createFrame(model);
+    let worstRatio = Infinity;
+    let worstAt = '';
+    let maxWarp = 0;
+    let maxWeft = 0;
+    let maxLoop = 0;
+    let maxPart = 0;
+    const visited = new Set<Stage>();
+
+    for (let f = 0; f <= FPS * SECONDS; f++) {
+      if (f > 0) {
+        state = advance(model, state, 1 / FPS);
+        computeFrame(model, state, cur);
+      } else {
+        computeFrame(model, state, cur);
+      }
+      visited.add(state.stage);
+      expect(hasNaN(cur, model), `第 ${f} 帧出现 NaN`).toBe(false);
+
+      for (const [a, b] of pairs) {
+        const need = (model.ends[a]?.radius ?? 0) + (model.ends[b]?.radius ?? 0);
+        const d = polylineDistance(
+          cur.warps[a] as Float32Array,
+          cur.warps[b] as Float32Array,
+          0.12,
+        );
+        if (d / need < worstRatio) {
+          worstRatio = d / need;
+          worstAt = `帧 ${f}（第 ${state.pick} 梭 ${state.stage} ${state.progress.toFixed(3)}）经线 ${a}/${b} 距离 ${d.toFixed(4)}`;
+        }
+      }
+
+      if (f > 0) {
+        cur.warps.forEach((w, i) => {
+          maxWarp = Math.max(maxWarp, maxPointShift(w, prev.warps[i] as Float32Array));
+        });
+        cur.loops.forEach((w, i) => {
+          maxLoop = Math.max(maxLoop, maxPointShift(w, prev.loops[i] as Float32Array));
+        });
+        // 纬线按"第几梭"对应。
+        for (let i = 0; i < cur.weftCount; i++) {
+          const k = prev.weftRow.indexOf(cur.weftRow[i] as number);
+          if (k < 0 || k >= prev.weftCount) continue;
+          maxWeft = Math.max(
+            maxWeft,
+            maxPointShift(cur.wefts[i] as Float32Array, prev.wefts[k] as Float32Array),
+          );
+        }
+        for (let i = 0; i < cur.wireY.length; i++) {
+          maxPart = Math.max(
+            maxPart,
+            Math.abs((cur.wireY[i] as number) - (prev.wireY[i] as number)),
+          );
+        }
+        maxPart = Math.max(
+          maxPart,
+          Math.abs(cur.beaterZ - prev.beaterZ),
+          Math.abs(cur.easerZ - prev.easerZ),
+          Math.abs(cur.advance - prev.advance),
+        );
+      }
+      [prev, cur] = [cur, prev];
+    }
+
+    console.log(
+      `[${id}] 最小中心距/半径和 = ${worstRatio.toFixed(3)}（${worstAt}）；` +
+        `每帧最大位移：经线 ${maxWarp.toFixed(4)}，线环 ${maxLoop.toFixed(4)}，纬线 ${maxWeft.toFixed(4)}，机件 ${maxPart.toFixed(4)}；` +
+        `走到第 ${state.pick} 梭`,
+    );
+    expect(worstRatio, worstAt).toBeGreaterThanOrEqual(1);
+    expect(maxWarp).toBeLessThanOrEqual(MAX_WARP_STEP);
+    expect(maxLoop).toBeLessThanOrEqual(MAX_WARP_STEP);
+    expect(maxWeft).toBeLessThanOrEqual(MAX_WEFT_STEP);
+    expect(maxPart).toBeLessThanOrEqual(MAX_WARP_STEP);
+    expect(visited.size).toBe(STAGES.length);
+    expect(state.pick).toBeGreaterThanOrEqual(model.period);
+  });
+
+  it('阶段切换处严格连续：阶段末尾与下一阶段开头的几何重合', () => {
+    let s: LoomState = initialState(model);
+    let worst = 0;
+    for (let i = 0; i < model.period * 5 + 5; i++) {
+      const end = computeFrame(model, { ...s, progress: 1 });
+      const next = nextStage(model, s);
+      const start = computeFrame(model, next);
+      end.warps.forEach((w, k) => {
+        worst = Math.max(worst, maxPointShift(w, start.warps[k] as Float32Array));
+      });
+      end.loops.forEach((w, k) => {
+        worst = Math.max(worst, maxPointShift(w, start.loops[k] as Float32Array));
+      });
+      for (let a = 0; a < end.weftCount; a++) {
+        const b = start.weftRow.indexOf(end.weftRow[a] as number);
+        if (b < 0 || b >= start.weftCount) continue;
+        worst = Math.max(
+          worst,
+          maxPointShift(end.wefts[a] as Float32Array, start.wefts[b] as Float32Array),
+        );
+      }
+      for (let k = 0; k < end.wireY.length; k++) {
+        worst = Math.max(worst, Math.abs((end.wireY[k] as number) - (start.wireY[k] as number)));
+      }
+      worst = Math.max(
+        worst,
+        Math.abs(end.beaterZ - start.beaterZ),
+        Math.abs(end.easerZ - start.easerZ),
+        Math.abs(end.advance - start.advance),
+        Math.abs(end.shuttle.x - start.shuttle.x),
+      );
+      s = next;
+    }
+    expect(worst).toBeLessThan(1e-5);
+  });
+
+  it('经线不切进纬线：布面和织口处，经纬中心距不小于半径之和', () => {
+    let state = initialState(model);
+    const frame = createFrame(model);
+    let worst = Infinity;
+    let worstAt = '';
+    // 每 4 帧查一次，覆盖两个循环。
+    const frames = Math.ceil((model.period * 2 * 6.5 * FPS) / 4);
+    for (let f = 0; f < frames; f++) {
+      computeFrame(model, state, frame);
+      // 最后一条是"待投"的纬线（收在梭子处），不查；
+      // 正在梭口里飞的新纬也不查（它在上下两层经线之间，另有梭口高度保证）。
+      const newest = frame.weftCount - 2;
+      const depth = f % 5 === 0 ? newest + 1 : 5;
+      for (let back = 0; back < depth && newest - back >= 0; back++) {
+        const wi = newest - back;
+        const row = frame.weftRow[wi] as number;
+        if (state.stage === 'insert' && row === state.pick) continue;
+        const weft = (frame.wefts[wi] as Float32Array).subarray(3);
+        const zw = weft[2] as number;
+        model.ends.forEach((e, ei) => {
+          const warp = frame.warps[ei] as Float32Array;
+          // 只取纬线附近的一段经线。
+          const i0 = Math.max(0, Math.floor((zw + model.weave.clothLength - 0.3) / DIM.dz));
+          const i1 = Math.min(e.stationZ.length, i0 + 16);
+          const d = polylineDistanceBrute(warp.subarray(i0 * 3, i1 * 3), weft);
+          const ratio = d / (e.radius + DIM.rWeft);
+          if (ratio < worst) {
+            worst = ratio;
+            worstAt = `第 ${state.pick} 梭 ${state.stage} ${state.progress.toFixed(2)} 经线 ${ei} 纬 ${row} 距离 ${d.toFixed(4)}`;
+          }
+        });
+      }
+      state = advance(model, state, 4 / FPS);
+    }
+    console.log(`[${id}] 经纬最小中心距/半径和 = ${worst.toFixed(3)}（${worstAt}）`);
+    expect(worst, worstAt).toBeGreaterThanOrEqual(0.98);
+  });
+});
