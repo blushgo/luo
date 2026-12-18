@@ -1,5 +1,6 @@
 import { clamp01, mod } from './math';
-import type { LoomModel, LoomState, Stage } from './types';
+import { cellAt } from './pattern';
+import type { LoomModel, LoomState, PickInfo, Stage } from './types';
 
 /** 一梭的五个阶段，按先后顺序。 */
 export const STAGES: readonly Stage[] = ['twist', 'shed', 'insert', 'beat', 'takeup'];
@@ -74,4 +75,36 @@ export function advance(model: LoomModel, s: LoomState, dt: number): LoomState {
 /** 从开场起经过 seconds 秒后的状态。 */
 export function stateAtTime(model: LoomModel, seconds: number): LoomState {
   return advance(model, initialState(model), seconds);
+}
+
+/** 第 pick 梭里各机件做了什么（哪片综拽线、哪片综提起），供界面生成阶段说明。 */
+export function pickInfo(model: LoomModel, pick: number): PickInfo {
+  const { weave } = model;
+  const info: PickInfo = {
+    twist: { pullA: false, releaseA: false, pullB: false, releaseB: false },
+    lift: { doupA: false, doupB: false, back: false, ground: false },
+    stay: false,
+    dir: mod(pick, 2) === 0 ? 1 : -1,
+  };
+  let anyTwist = false;
+  let anyStill = false;
+  weave.groups.forEach((g, gi) => {
+    const cur = cellAt(weave, pick, gi);
+    const prev = cellAt(weave, pick - 1, gi);
+    if (prev.pos !== cur.pos) {
+      anyTwist = true;
+      if (prev.pos === -1) info.twist.releaseA = true;
+      if (prev.pos === 1) info.twist.releaseB = true;
+      if (cur.pos === -1) info.twist.pullA = true;
+      if (cur.pos === 1) info.twist.pullB = true;
+    } else if (g.wrapLeft.length + g.wrapRight.length > 0) {
+      anyStill = true;
+    }
+    if (!cur.dUp) info.lift.ground = true;
+    else if (cur.pos === 0) info.lift.back = true;
+    else if (cur.pos === -1) info.lift.doupA = true;
+    else info.lift.doupB = true;
+  });
+  info.stay = anyTwist && anyStill;
+  return info;
 }

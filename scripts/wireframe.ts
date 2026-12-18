@@ -5,20 +5,24 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WEAVES, buildLoom, computeFrame } from '../src/core';
-import type { LoomState } from '../src/core';
+import type { LoomState, WeaveId } from '../src/core';
 import { renderWireframe } from '../src/dev/wireframe';
 
 const outDir = join(process.cwd(), 'out', 'wireframe');
 mkdirSync(outDir, { recursive: true });
 
-const NAMES: Record<string, string> = {
+const NAMES: Record<WeaveId, string> = {
   gauze: '二经绞纱',
   hengluo3: '横罗·三梭',
   hengluo5: '横罗·五梭',
+  zhiluo: '直罗',
+  sanjing: '三经绞罗',
+  sijing: '四经绞素罗',
+  hualuo: '花罗',
 };
 
 interface Shot {
-  weave: string;
+  weave: WeaveId;
   name: string;
   state: LoomState;
   caption: string;
@@ -61,6 +65,30 @@ const shots: Shot[] = [
     state: { pick: 5, stage: 'insert', progress: 0.5 },
     caption: '第 6 梭 · 投纬（后综提起）',
   },
+  {
+    weave: 'zhiluo',
+    name: 'zhiluo',
+    state: { pick: 0, stage: 'insert', progress: 0.5 },
+    caption: '第 1 梭 · 投纬',
+  },
+  {
+    weave: 'sanjing',
+    name: 'sanjing',
+    state: { pick: 0, stage: 'insert', progress: 0.5 },
+    caption: '第 1 梭 · 投纬',
+  },
+  {
+    weave: 'sijing',
+    name: 'sijing',
+    state: { pick: 2, stage: 'insert', progress: 0.5 },
+    caption: '第 3 梭 · 投纬（乙组绞综提起）',
+  },
+  {
+    weave: 'hualuo',
+    name: 'hualuo',
+    state: { pick: 2, stage: 'insert', progress: 0.5 },
+    caption: '第 3 梭 · 投纬',
+  },
 ];
 
 const html: string[] = [
@@ -68,9 +96,7 @@ const html: string[] = [
   '<style>body{margin:16px;font-family:sans-serif;background:#fff;color:#16232b}h2{margin:28px 0 8px;font-size:18px}.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start}svg{border:1px solid #c9d2d6;border-radius:6px}</style>',
 ];
 for (const shot of shots) {
-  const make = WEAVES[shot.weave];
-  if (!make) throw new Error(shot.weave);
-  const model = buildLoom(make());
+  const model = buildLoom(WEAVES[shot.weave]());
   const frame = computeFrame(model, shot.state);
   const title = `${NAMES[shot.weave]} — ${shot.caption}`;
   const xc = (model.ends[4]?.x ?? 0) + 0.3;
@@ -87,7 +113,10 @@ for (const shot of shots) {
       width: 560,
       title: `${title} · 俯视布面`,
       parts: false,
-      clip: { xMin: xc - 1.6, xMax: xc + 1.3, zMin: -3.4, zMax: 0.7 },
+      clip:
+        shot.weave === 'hualuo'
+          ? { zMin: -15, zMax: 0.7 }
+          : { xMin: xc - 1.6, xMax: xc + 1.3, zMin: -3.4, zMax: 0.7 },
     }),
   };
   html.push(`<h2>${title}</h2><div class="row">`);

@@ -46,7 +46,7 @@ export function gapOf(model: LoomModel, k: number): number {
 
 /** 为一台织机分配一帧所需的全部缓冲区。 */
 export function createFrame(model: LoomModel): Frame {
-  const maxWefts = Math.ceil(model.weave.clothLength / DIM.gapPlain) + 5;
+  const maxWefts = Math.ceil(-model.zStart / DIM.gapPlain) + 5;
   const weftLen = (model.weftX.length + 1) * 3;
   return {
     warps: model.ends.map((e) => new Float32Array(e.stationZ.length * 3)),
@@ -162,7 +162,7 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
     frontDz = new Float64Array(nFront);
     frontGap = new Float64Array(nFront);
   }
-  const z0 = -weave.clothLength;
+  const z0 = model.zStart;
   let nCloth = 0;
   {
     let kLow = j - 1;
@@ -258,7 +258,7 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
   };
 
   let maxExtra = 0;
-  const iLen0 = Math.round((weave.clothLength - DIM.gapTwist) / DIM.dz);
+  const iLen0 = Math.round((-DIM.gapTwist - model.zStart) / DIM.dz);
 
   for (let ei = 0; ei < model.ends.length; ei++) {
     const e = model.ends[ei] as EndModel;
@@ -290,13 +290,17 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
       knotsFree[3] = e.x;
       knotsFree[4] = 0;
       knotsFree[5] = zBackBeam;
-      for (let i = nCloth; i < ns; i++) {
+      for (let i = nCloth; i < ns - 1; i++) {
         const z = zs[i] as number;
         evalBlend(z, knotsFree, 2);
         buf[i * 3] = bx;
         buf[i * 3 + 1] = by;
         buf[i * 3 + 2] = z;
       }
+      // 越过后梁，向下退到经轴。
+      buf[ns * 3 - 3] = e.x;
+      buf[ns * 3 - 2] = model.groundBeam[0];
+      buf[ns * 3 - 1] = model.groundBeam[1];
       continue;
     }
 
@@ -367,7 +371,7 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
         -DIM.restDrop - DIM.slack * (1 - eg) + (SIGMA * e.zB + DIM.restDrop) * lf;
     }
 
-    for (let i = nCloth; i < ns - 1; i++) {
+    for (let i = nCloth; i < ns - 2; i++) {
       const z = zs[i] as number;
       if (!held) {
         evalBlend(z, knotsFree, 2);
@@ -405,10 +409,14 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
     const e = model.ends[ei] as EndModel;
     if (e.kind !== 'doup') continue;
     const buf = frame.warps[ei] as Float32Array;
-    const i = e.stationZ.length - 1;
+    const i = e.stationZ.length - 2;
     buf[i * 3] = e.slots[1];
     buf[i * 3 + 1] = DIM.easerY;
     buf[i * 3 + 2] = easerZ;
+    // 越过松经杆，向下退到经轴。
+    buf[i * 3 + 3] = e.slots[1];
+    buf[i * 3 + 4] = model.doupBeam[0];
+    buf[i * 3 + 5] = model.doupBeam[1];
   }
 
   computeLoops(model, frame);
@@ -533,7 +541,7 @@ function computeBeaterAndWeft(
   frame.shuttle.dir = dir;
 
   // 布里的纬线，从最新的一梭往卷布辊方向排。
-  const zEnd = -model.weave.clothLength;
+  const zEnd = model.zStart;
   let count = 0;
   let zk = zj;
   for (let k = j; zk >= zEnd && count < frame.wefts.length - 2; k--) {

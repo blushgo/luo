@@ -127,7 +127,37 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
     expect(maxWeft).toBeLessThanOrEqual(MAX_WEFT_STEP);
     expect(maxPart).toBeLessThanOrEqual(MAX_WARP_STEP);
     expect(visited.size).toBe(STAGES.length);
-    expect(state.pick).toBeGreaterThanOrEqual(model.period);
+    expect(state.pick).toBeGreaterThanOrEqual(Math.min(model.period, 8));
+  });
+
+  it('走完一个完整循环：每个阶段取若干时刻，同样无 NaN、不相撞', () => {
+    const frame = createFrame(model);
+    let worstRatio = Infinity;
+    let worstAt = '';
+    let s: LoomState = initialState(model);
+    while (s.pick <= model.period) {
+      for (const progress of [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1]) {
+        computeFrame(model, { ...s, progress }, frame);
+        expect(hasNaN(frame, model)).toBe(false);
+        for (const [a, b] of pairs) {
+          const need = (model.ends[a]?.radius ?? 0) + (model.ends[b]?.radius ?? 0);
+          const d = polylineDistance(
+            frame.warps[a] as Float32Array,
+            frame.warps[b] as Float32Array,
+            0.12,
+          );
+          if (d / need < worstRatio) {
+            worstRatio = d / need;
+            worstAt = `第 ${s.pick} 梭 ${s.stage} ${progress} 经线 ${a}/${b} 距离 ${d.toFixed(4)}`;
+          }
+        }
+      }
+      s = nextStage(model, s);
+    }
+    console.log(
+      `[${id}] 完整循环（${model.period} 梭）最小中心距/半径和 = ${worstRatio.toFixed(3)}`,
+    );
+    expect(worstRatio, worstAt).toBeGreaterThanOrEqual(1);
   });
 
   it('阶段切换处严格连续：阶段末尾与下一阶段开头的几何重合', () => {
@@ -188,7 +218,7 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
         model.ends.forEach((e, ei) => {
           const warp = frame.warps[ei] as Float32Array;
           // 只取纬线附近的一段经线。
-          const i0 = Math.max(0, Math.floor((zw + model.weave.clothLength - 0.3) / DIM.dz));
+          const i0 = Math.max(0, Math.floor((zw - model.zStart - 0.3) / DIM.dz));
           const i1 = Math.min(e.stationZ.length, i0 + 16);
           const d = polylineDistanceBrute(warp.subarray(i0 * 3, i1 * 3), weft);
           const ratio = d / (e.radius + DIM.rWeft);

@@ -90,12 +90,15 @@ export function buildLoom(weave: WeaveDef): LoomModel {
   const zEaser = zBackBeam + DIM.beamToEaser;
 
   // —— 每根经线的采样方案 ——
-  const nFront = Math.round((weave.clothLength + DIM.gapTwist) / DIM.dz) + 1;
+  const zStart = -(weave.clothLength + DIM.rollerWrap);
+  const nFront = Math.round((DIM.gapTwist - zStart) / DIM.dz) + 1;
+  const groundBeam: [number, number] = [DIM.groundBeamDy, zBackBeam + DIM.groundBeamDz];
+  const doupBeam: [number, number] = [DIM.doupBeamDy, zEaser + DIM.doupBeamDz];
   const wireOf = (end: number, kind: HealdKind) =>
     wires.findIndex((w) => w.end === end && w.kind === kind);
   const ends: EndModel[] = weave.ends.map((e, i) => {
     const zs: number[] = [];
-    for (let k = 0; k < nFront; k++) zs.push(-weave.clothLength + k * DIM.dz);
+    for (let k = 0; k < nFront; k++) zs.push(zStart + k * DIM.dz);
     const isDoup = e.kind === 'doup';
     const wireEye = wireOf(i, isDoup ? 'back' : 'ground');
     const wireA = isDoup ? wireOf(i, 'doupA') : -1;
@@ -114,7 +117,7 @@ export function buildLoom(weave: WeaveDef): LoomModel {
       zs.push(zB, zB + DIM.vDrop, zB + DIM.vBack);
     }
     const stationEye = zs.length;
-    zs.push(zEye, isDoup ? zEaser : zBackBeam);
+    zs.push(zEye, isDoup ? zEaser : zBackBeam, isDoup ? doupBeam[1] : groundBeam[1]);
     return {
       kind: e.kind,
       group: e.group,
@@ -265,6 +268,9 @@ export function buildLoom(weave: WeaveDef): LoomModel {
     xMin,
     xMax,
     dents,
+    zStart,
+    groundBeam,
+    doupBeam,
     z: {
       roller: -weave.clothLength,
       shuttle: DIM.zShuttle,

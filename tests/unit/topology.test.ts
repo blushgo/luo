@@ -46,7 +46,7 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
     if (row > lastWoven) continue;
     const weft = frame.wefts[wi] as Float32Array;
     const zw = weft[5] as number;
-    if (zw < -weave.clothLength + 0.01) continue;
+    if (zw < model.zStart + 0.01) continue;
     rows++;
 
     // 每根纬线上、下的经线集合与组织定义一致。

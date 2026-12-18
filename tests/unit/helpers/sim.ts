@@ -1,13 +1,17 @@
-import { STAGES, WEAVES, buildLoom, initialState, nextStage } from '../../../src/core';
-import type { LoomModel, LoomState } from '../../../src/core';
+import { STAGES, WEAVES, WEAVE_IDS, buildLoom, initialState, nextStage } from '../../../src/core';
+import type { LoomModel, LoomState, WeaveId } from '../../../src/core';
 
-/** M1 已实现的组织。 */
-export const WEAVE_IDS = Object.keys(WEAVES);
+export { WEAVE_IDS };
 
-export function loomOf(id: string): LoomModel {
-  const make = WEAVES[id];
-  if (!make) throw new Error(`未知组织 ${id}`);
-  return buildLoom(make());
+const cache = new Map<WeaveId, LoomModel>();
+
+export function loomOf(id: WeaveId): LoomModel {
+  let model = cache.get(id);
+  if (!model) {
+    model = buildLoom(WEAVES[id]());
+    cache.set(id, model);
+  }
+  return model;
 }
 
 /** 从开场起依次走过 picks 梭的每个有效阶段开头。 */

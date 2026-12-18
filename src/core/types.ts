@@ -172,7 +172,10 @@ export interface EndModel {
   plain: boolean;
   /** 绞经三个横向位置的 x：下标 0、1、2 对应 pos = -1、0、1。地经三者相同。 */
   slots: [number, number, number];
-  /** 中心线采样点的 z。除绞经最后一点（松经杆，会前后移动）外都是固定的。 */
+  /**
+   * 中心线采样点的 z。最后三个点依次是：综眼、后梁（地经）或松经杆（绞经）、经轴。
+   * 除松经杆那一点会前后移动外都是固定的。
+   */
   stationZ: Float32Array;
   /** 综眼（地综或后综）所在的 z。 */
   zEye: number;
@@ -247,9 +250,15 @@ export interface LoomModel {
   xMax: number;
   /** 筘齿的 x（用打纬刀时为空）。 */
   dents: number[];
+  /** 采样起点的 z：卷布辊顶点再往外 `rollerWrap`，这一段布在渲染时贴着辊面弯下去。 */
+  zStart: number;
+  /** 地经经轴上退绕点的 [y, z]。 */
+  groundBeam: [number, number];
+  /** 绞经经轴上退绕点的 [y, z]。 */
+  doupBeam: [number, number];
   /** 各部件沿经向的位置。 */
   z: {
-    /** 卷布辊（布面末端）。 */
+    /** 卷布辊顶点（平直布面的末端）。 */
     roller: number;
     /** 梭道。 */
     shuttle: number;
@@ -307,4 +316,16 @@ export interface Frame {
   shuttle: ShuttlePose;
   /** 布面累计卷取的长度（用于转动卷布辊）。 */
   advance: number;
+}
+
+/** 一梭里各机件做了什么，用来生成阶段说明。 */
+export interface PickInfo {
+  /** 绞转阶段：甲、乙两组绞综各自是上提拽线（pull）还是下降放线（release）。 */
+  twist: { pullA: boolean; releaseA: boolean; pullB: boolean; releaseB: boolean };
+  /** 开口阶段哪些综提起。 */
+  lift: { doupA: boolean; doupB: boolean; back: boolean; ground: boolean };
+  /** 这一梭有没有绞经留在原位不绞（花罗的花纹边缘）。 */
+  stay: boolean;
+  /** 梭子方向：1 从左到右，-1 从右到左。 */
+  dir: 1 | -1;
 }

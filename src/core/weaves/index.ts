@@ -1,16 +1,39 @@
 import type { WeaveDef } from '../types';
 import { gauze } from './gauze';
 import { hengluo } from './hengluo';
+import { hualuo } from './hualuo';
+import { sanjing } from './sanjing';
+import { sijing } from './sijing';
+import { zhiluo } from './zhiluo';
 
 export { gauze } from './gauze';
 export { hengluo } from './hengluo';
+export { hualuo, inFlower } from './hualuo';
+export { sanjing } from './sanjing';
+export { sijing } from './sijing';
+export { zhiluo } from './zhiluo';
 
-/** 所有内置组织的生成函数，按界面上的顺序排列。 */
-export const WEAVES: Record<string, () => WeaveDef> = {
+/** 内置组织的标识符，按界面上的顺序。 */
+export const WEAVE_IDS = [
+  'gauze',
+  'hengluo3',
+  'hengluo5',
+  'zhiluo',
+  'sanjing',
+  'sijing',
+  'hualuo',
+] as const;
+
+/** 内置组织的标识符。 */
+export type WeaveId = (typeof WEAVE_IDS)[number];
+
+/** 所有内置组织的生成函数。新增组织只需在这里登记一份数据。 */
+export const WEAVES: Record<WeaveId, () => WeaveDef> = {
   gauze: () => gauze(),
   hengluo3: () => hengluo(3),
   hengluo5: () => hengluo(5),
+  zhiluo: () => zhiluo(),
+  sanjing: () => sanjing(),
+  sijing: () => sijing(),
+  hualuo: () => hualuo(),
 };
-
-/** 内置组织的标识符。 */
-export type WeaveId = keyof typeof WEAVES;

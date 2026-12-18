@@ -168,7 +168,7 @@ describe('机构：二经绞纱', () => {
     expect(crossed.easerZ).toBeGreaterThan(m.z.backBeam);
     // 绞经末端跟着松经杆。
     const warp = crossed.warps[doupIdx] as Float32Array;
-    expect(warp[warp.length - 1]).toBeCloseTo(crossed.easerZ, 5);
+    expect(warp[warp.length - 4]).toBeCloseTo(crossed.easerZ, 5);
   });
 
   it('投纬：梭子逐梭换向，纬线跟在梭子后面铺开', () => {

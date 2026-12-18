@@ -1,7 +1,7 @@
 export * from './types';
 export { DIM } from './dims';
 export { buildLoom } from './loom';
-export { computeFrame, createFrame, gapOf, rowOffset } from './frame';
+export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, rowOffset } from './frame';
 export { cellAt, endRadius, rowXs, slotsOf, validateWeave } from './pattern';
 export {
   STAGES,
@@ -9,10 +9,21 @@ export {
   advance,
   initialState,
   nextStage,
+  pickInfo,
   prevStage,
   stageSkipped,
   startOf,
   stateAtTime,
 } from './timeline';
-export { WEAVES, gauze, hengluo } from './weaves';
+export {
+  WEAVES,
+  WEAVE_IDS,
+  gauze,
+  hengluo,
+  hualuo,
+  inFlower,
+  sanjing,
+  sijing,
+  zhiluo,
+} from './weaves';
 export type { WeaveId } from './weaves';

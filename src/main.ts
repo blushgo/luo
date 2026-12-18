@@ -17,10 +17,10 @@ if (app) {
   app.append(h1, note);
 
   const state: LoomState = { pick: 0, stage: 'insert', progress: 0.55 };
-  for (const [id, make] of Object.entries(WEAVES)) {
-    const model = buildLoom(make());
+  for (const id of ['gauze', 'hengluo3', 'hengluo5'] as const) {
+    const model = buildLoom(WEAVES[id]());
     const frame = computeFrame(model, state);
-    const name = zhCN.weaves[id as keyof typeof zhCN.weaves].name;
+    const name = zhCN.weaves[id].name;
     const title = `${name} · ${zhCN.stages[state.stage]} · ${zhCN.dev.views.iso}`;
     const holder = document.createElement('div');
     holder.innerHTML = renderWireframe(model, frame, { view: 'iso', width: 1000, title });
