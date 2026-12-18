@@ -220,7 +220,27 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
           // 只取纬线附近的一段经线。
           const i0 = Math.max(0, Math.floor((zw - model.zStart - 0.3) / DIM.dz));
           const i1 = Math.min(e.stationZ.length, i0 + 16);
-          const d = polylineDistanceBrute(warp.subarray(i0 * 3, i1 * 3), weft);
+          const seg = warp.subarray(i0 * 3, i1 * 3);
+          // 纬线只取这根经线左右 0.5 以内的一段：更远的点不可能是最近点
+          //（0.5 远大于两线半径之和），这样花罗的长循环也能很快查完。
+          let x0 = Infinity;
+          let x1 = -Infinity;
+          for (let k = 0; k < seg.length; k += 3) {
+            x0 = Math.min(x0, seg[k] as number);
+            x1 = Math.max(x1, seg[k] as number);
+          }
+          let a = -1;
+          let b = -1;
+          for (let k = 0; k < weft.length; k += 3) {
+            const x = weft[k] as number;
+            if (x >= x0 - 0.5 && x <= x1 + 0.5) {
+              if (a < 0) a = k;
+              b = k;
+            }
+          }
+          if (a < 0) return;
+          const near = weft.subarray(Math.max(0, a - 3), Math.min(weft.length, b + 6));
+          const d = polylineDistanceBrute(seg, near);
           const ratio = d / (e.radius + DIM.rWeft);
           if (ratio < worst) {
             worst = ratio;
