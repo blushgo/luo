@@ -180,7 +180,7 @@ export function presetPose(
         0.92,
       );
     case 'top': {
-      const length = Math.min(-model.z.roller, narrow ? 7 : 16);
+      const length = Math.min(-model.z.roller, 16);
       const width = xMax - xMin + 0.8;
       // 布比画面"更长"时横过来看：织口在右，卷布辊在左。
       const sideways = length / width > 1 / aspect + 0.25;
@@ -265,12 +265,20 @@ export class OrbitRig {
     const e = t * t * (3 - 2 * t);
     const a = this.from;
     const b = this.home;
+    if (t >= 1) {
+      // 最后一帧直接落在目标上，不留浮点误差。
+      this.from = null;
+      this.apply(b);
+      this.onChange();
+      return;
+    }
     this.apply({
       target: a.target.clone().lerp(b.target, e),
       radius: a.radius + (b.radius - a.radius) * e,
       theta: a.theta + (b.theta - a.theta) * e,
       phi: a.phi + (b.phi - a.phi) * e,
     });
+    this.onChange();
   }
 
   setAspect(aspect: number): void {

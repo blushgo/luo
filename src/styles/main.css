@@ -773,6 +773,13 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* 链接单独占一行，保证够得着的点按高度。 */
+.about__refs a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+}
+
 /* —— 引导 —— */
 
 .tour {

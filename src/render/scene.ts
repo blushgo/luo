@@ -11,7 +11,9 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshLambertMaterial,
+  PlaneGeometry,
   Raycaster,
   Scene,
   SphereGeometry,
@@ -23,7 +25,7 @@ import {
 } from 'three';
 import type { Material, Object3D } from 'three';
 import { DIM } from '../core';
-import type { Frame, HealdKind, LoomModel } from '../core';
+import type { Frame, GroupDef, HealdKind, LoomModel } from '../core';
 import { OrbitRig, presetPose } from './camera';
 import { frameDims } from './layout';
 import type { ViewId } from './camera';
@@ -95,6 +97,7 @@ export class LoomScene {
   readonly rig: OrbitRig;
   private readonly renderer: WebGLRenderer;
   private readonly scene = new Scene();
+  private readonly sky = new HemisphereLight(0xffffff, 0xb4bcc0, 2.7);
   private readonly root = new Group();
   private readonly raycaster = new Raycaster();
   private model: LoomModel | null = null;
@@ -110,6 +113,9 @@ export class LoomScene {
   private wefts: TubeBatch | null = null;
   private loops: TubeBatch | null = null;
   private loopRings: InstancedMesh | null = null;
+  private motif: InstancedMesh | null = null;
+  private readonly anchorWire = new Map<PartId, number>();
+  private motifPitch = 0.6;
   private wireMesh: InstancedMesh | null = null;
   private eyeMesh: InstancedMesh | null = null;
   private shaftGroups: { group: Group; wire: number }[] = [];
@@ -140,6 +146,12 @@ export class LoomScene {
     steel: new MeshLambertMaterial({ color: PALETTE.steel }),
     instanced: new MeshLambertMaterial({ color: 0xffffff }),
     sword: new MeshLambertMaterial({ color: PALETTE.wood, side: DoubleSide }),
+    motif: new MeshBasicMaterial({
+      color: PALETTE.motif,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    }),
     groundYarn: new MeshLambertMaterial({ color: PALETTE.ground }),
     doupYarn: new MeshLambertMaterial({ color: PALETTE.doup }),
     weftYarn: new MeshLambertMaterial({ color: PALETTE.weft }),
@@ -154,7 +166,7 @@ export class LoomScene {
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setClearColor(0x000000, 0);
-    this.scene.add(new HemisphereLight(0xffffff, 0xb4bcc0, 2.7));
+    this.scene.add(this.sky);
     const sun = new DirectionalLight(0xffffff, 1.5);
     sun.position.set(-4, 9, -6);
     this.scene.add(sun);
@@ -211,6 +223,12 @@ export class LoomScene {
     this.invalidate();
   }
 
+  /** 深色背景下把环境光调亮一点，深色木件才不会糊进背景里。 */
+  setDark(dark: boolean): void {
+    this.sky.intensity = dark ? 3.4 : 2.7;
+    this.invalidate();
+  }
+
   /** 真正重绘一帧（若需要）。返回是否画了。 */
   render(): boolean {
     if (!this.dirty) return false;
@@ -218,6 +236,12 @@ export class LoomScene {
     this.renderer.render(this.scene, this.rig.camera);
     this.onLayout();
     return true;
+  }
+
+  /** 上一帧的绘制统计：三角形数和绘制调用数（性能测量用）。 */
+  stats(): { triangles: number; calls: number } {
+    const { triangles, calls } = this.renderer.info.render;
+    return { triangles, calls };
   }
 
   dispose(): void {
@@ -319,6 +343,18 @@ export class LoomScene {
     this.root.add(weftMesh);
     this.scratch = new Float32Array(maxPts * 3);
 
+    // —— 花部的衬底（只有带花纹的组织才有）——
+    this.motif = null;
+    if (model.weave.motif) {
+      const plane = new PlaneGeometry(1, 1);
+      plane.rotateX(-Math.PI / 2);
+      this.disposables.push(plane);
+      this.motif = new InstancedMesh(plane, M.motif, probe * model.weave.groups.length);
+      this.motif.frustumCulled = false;
+      this.motif.count = 0;
+      this.root.add(this.motif);
+    }
+
     // —— 线环 ——
     if (model.loops.length) {
       this.loops = new TubeBatch(
@@ -377,7 +413,15 @@ export class LoomScene {
       if (s.individual) {
         // 每根综丝独立提升：只有固定的导板，综丝从板里穿过。
         g.add(this.box(span, 0.1, 0.09, xc, -this.halfBottom - 0.35, 0, mat, part));
-        if (!doup) g.add(this.box(span, 0.1, 0.09, xc, 2 * maxLift + 0.7, 0, mat, part));
+        if (!doup) {
+          // 上导板用两根立柱和下导板连成固定的架子，不然像悬在半空。
+          const lo = -this.halfBottom - 0.35;
+          const hi = 2 * maxLift + 0.7;
+          g.add(this.box(span, 0.1, 0.09, xc, hi, 0, mat, part));
+          for (const x of [xl, xr]) {
+            g.add(this.box(0.07, hi - lo, 0.07, x, (hi + lo) / 2, 0, mat, part));
+          }
+        }
         this.root.add(g);
       } else {
         const bottom = doup ? -1.8 : -this.halfBottom;
@@ -491,14 +535,28 @@ export class LoomScene {
       );
     }
 
-    this.anchors.set('fell', new Vector3(xl + 0.25, 0, 0));
-    this.anchors.set('easer', new Vector3(xr + 0.15, DIM.easerY, model.z.easerRest));
+    // 标签的锚点都放在幅宽中间偏右一点：总览里看得到，特写里也不会跑出画面。
+    const ax = xc + 1.0;
+    this.anchors.set('fell', new Vector3(xc + 1.25, 0.02, 0));
+    this.anchors.set('easer', new Vector3(ax, DIM.easerY, model.z.easerRest));
+    this.anchors.get('backBeam')?.setX(ax);
+    this.anchors.get('reed')?.setX(xc + 0.6);
+    this.anchors.get('roller')?.set(xc - 1.2, 0.02, model.z.roller);
     this.anchors.set('shuttle', new Vector3());
-    this.anchors.set('weft', new Vector3(xc, 0.05, -1));
     this.anchors.set('loop', new Vector3());
+    this.anchorWire.clear();
     for (const s of model.shafts) {
       const part = HEALD_PART[s.kind];
-      if (!this.anchors.has(part)) this.anchors.set(part, new Vector3(xr, 0, s.z));
+      if (this.anchorWire.has(part)) continue;
+      // 取这片综上离锚点最近的那根综丝。
+      let best = s.wires[0] ?? 0;
+      for (const w of s.wires) {
+        const a = model.wires[w];
+        const b = model.wires[best];
+        if (a && b && Math.abs(a.x - ax) < Math.abs(b.x - ax)) best = w;
+      }
+      this.anchorWire.set(part, best);
+      this.anchors.set(part, new Vector3());
     }
     this.applyHighlight();
     this.rig.goTo(presetPose(model, this.view, this.rig.camera, this.aspect), false);
@@ -651,6 +709,35 @@ export class LoomScene {
     }
     wefts.commit();
 
+    // 花部衬底：垫在已经织好的那几梭下面，跟着布走。
+    const cells = model.weave.motif;
+    if (this.motif && cells) {
+      const { groups, ends } = model.weave;
+      const mid = Math.floor(weftPts / 2) * 3 + 2;
+      let n = 0;
+      for (let i = 0; i < frame.weftCount; i++) {
+        const z = (frame.wefts[i] as Float32Array)[mid] as number;
+        if (z > 0.001 || z < zr + 0.3) continue;
+        const r = (((frame.weftRow[i] as number) % model.period) + model.period) % model.period;
+        const depth =
+          ((model.gapBefore[r] as number) + (model.gapBefore[(r + 1) % model.period] as number)) /
+          2;
+        const flags = cells[r];
+        for (let g = 0; g < groups.length; g++) {
+          if (!flags?.[g]) continue;
+          const x = ends[(groups[g] as GroupDef).doup]?.x ?? 0;
+          const next = ends[groups[g + 1]?.doup ?? -1]?.x ?? x + this.motifPitch;
+          this.motifPitch = next - x;
+          this.mat4
+            .makeScale(this.motifPitch, 1, depth)
+            .setPosition(x - this.motifPitch / 4, -0.17, z);
+          this.motif.setMatrixAt(n++, this.mat4);
+        }
+      }
+      this.motif.count = n;
+      this.motif.instanceMatrix.needsUpdate = true;
+    }
+
     // 线环与套在绞经上的小环。
     if (this.loops && this.loopRings) {
       frame.loops.forEach((buf, i) => {
@@ -705,14 +792,13 @@ export class LoomScene {
       const doup = w?.kind === 'doupA' || w?.kind === 'doupB';
       // 绞综的综框跟着顶端走；地综、后综的综框以综眼为中心。
       s.group.position.y = doup ? y + DIM.restDrop : y;
-      if (w) this.anchors.get(HEALD_PART[w.kind])?.setY(doup ? y - 0.9 : y + this.halfTop);
     }
-    for (const s of model.shafts) {
-      if (!s.individual) continue;
-      const doup = s.kind === 'doupA' || s.kind === 'doupB';
-      this.anchors
-        .get(HEALD_PART[s.kind])
-        ?.setY(doup ? -this.halfBottom - 0.35 : 2 * SIGMA * s.z + 0.7);
+    for (const [part, wi] of this.anchorWire) {
+      const w = model.wires[wi];
+      if (!w) continue;
+      const doup = w.kind === 'doupA' || w.kind === 'doupB';
+      // 绞综的标签指在综丝中段，地综、后综的指在综眼上方。
+      this.anchors.get(part)?.set(w.x, (frame.wireY[wi] as number) + (doup ? -0.45 : 0.4), w.z);
     }
 
     // 筘 / 打纬刀。
@@ -728,9 +814,10 @@ export class LoomScene {
         const length = (sword?.userData.length as number | undefined) ?? 8;
         this.beater.position.set((1 - frame.beaterIn) * (length + 0.4), slope * z + 0.004, z);
         this.beater.rotation.x = -Math.atan(slope);
+        const mid = (model.xMin + model.xMax) / 2;
         this.anchors
           .get('sword')
-          ?.set(model.xMax + 0.75 + this.beater.position.x, slope * z + 0.1, z + 0.25);
+          ?.set(mid + 0.6 + this.beater.position.x, slope * z + 0.1, z + 0.25);
       }
     }
 

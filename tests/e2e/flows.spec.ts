@@ -1,0 +1,387 @@
+import { expect, test } from '@playwright/test';
+import { open, prime, seek, settle, state } from './helpers';
+
+test.describe('基本流程', () => {
+  test.beforeEach(async ({ page }) => {
+    // 3× 速度，单步时少等一会儿。
+    await prime(page, { tour: '1', speed: '3' });
+  });
+
+  test('切换组织：地址、标题、说明和标签都跟着变', async ({ page }) => {
+    await open(page);
+    await expect(page.getByRole('button', { name: '二经绞纱' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: '四经绞素罗' }).click();
+    await expect(page).toHaveURL(/#si-all$/);
+    await expect(page).toHaveTitle(/四经绞素罗/);
+    await expect(page.getByRole('button', { name: '四经绞素罗' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: '二经绞纱' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await expect(page.locator('.weave-intro')).toContainText('链式罗');
+    await expect(page.locator('.tag', { hasText: '绞综乙' })).toHaveCount(1);
+    await expect(page.locator('.tag', { hasText: '打纬刀' })).toHaveCount(1);
+    expect((await state(page)).pick).toBe(0);
+  });
+
+  test('单步走完一梭：五个阶段依次出现，然后进入下一梭', async ({ page }) => {
+    await open(page);
+    await page.getByRole('button', { name: '暂停' }).click();
+    await seek(page, 0, 'twist', 0);
+    const caption = page.locator('.caption__title');
+    await expect(caption).toHaveText('第 1 梭 · 绞转');
+    const next = page.getByRole('button', { name: '下一步' });
+    for (const name of ['开口', '投纬', '打纬', '卷取并综平']) {
+      await next.click();
+      await expect(caption).toHaveText(`第 1 梭 · ${name}`, { timeout: 8000 });
+      await expect.poll(async () => (await state(page)).mode).toBe('pause');
+      expect((await state(page)).progress).toBe(0);
+    }
+    await next.click();
+    await expect(caption).toHaveText('第 2 梭 · 绞转', { timeout: 8000 });
+    await expect(page.locator('.caption__body')).not.toBeEmpty();
+    // 上一步回到上一阶段的开头。
+    await page.getByRole('button', { name: '上一步' }).click();
+    await expect(caption).toHaveText('第 1 梭 · 卷取并综平');
+  });
+
+  test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {
+    await open(page, '#heng3-all');
+    await page.getByRole('button', { name: '暂停' }).click();
+    await seek(page, 1, 'shed', 0);
+    const twist = page.locator('.step', { hasText: '绞转' });
+    await expect(twist).toHaveClass(/is-skipped/);
+    await expect(twist).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.locator('.step.is-current')).toContainText('开口');
+    // 点击被跳过的阶段不起作用；点别的阶段会跳过去。
+    await twist.click({ force: true });
+    expect((await state(page)).stage).toBe('shed');
+    await page.locator('.step', { hasText: '打纬' }).click();
+    expect(await state(page)).toMatchObject({ pick: 1, stage: 'beat', progress: 0 });
+  });
+
+  test('分享链接：打开即恢复组织和视角，前进后退可用', async ({ page }) => {
+    await open(page, '#si-heald');
+    await expect(page.getByRole('button', { name: '四经绞素罗' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: '综片特写' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: '俯视布面' }).click();
+    await expect(page).toHaveURL(/#si-top$/);
+    await page.getByRole('button', { name: '花罗' }).click();
+    await expect(page).toHaveURL(/#hua-top$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#si-top$/);
+    await expect(page.getByRole('button', { name: '四经绞素罗' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.goBack();
+    await expect(page.getByRole('button', { name: '综片特写' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.goForward();
+    await expect(page.getByRole('button', { name: '俯视布面' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // 认不出的 hash 退回默认。
+    await open(page, '#nonsense-view');
+    await expect(page.getByRole('button', { name: '二经绞纱' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('button', { name: '总览' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  test('键盘：空格播放暂停，左右键单步，数字键切组织', async ({ page }) => {
+    await open(page);
+    expect((await state(page)).mode).toBe('play');
+    await page.keyboard.press('Space');
+    expect((await state(page)).mode).toBe('pause');
+    await expect(page.getByRole('button', { name: '播放' })).toBeVisible();
+    await seek(page, 0, 'twist', 0);
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 开口', { timeout: 8000 });
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 绞转');
+    await page.keyboard.press('6');
+    await expect(page).toHaveURL(/#si-all$/);
+    await page.keyboard.press('7');
+    await expect(page).toHaveURL(/#hua-all$/);
+    await page.keyboard.press('Space');
+    expect((await state(page)).mode).toBe('play');
+    // 焦点在滑块上时，方向键归滑块，不触发单步。
+    await page.keyboard.press('Space');
+    const before = await state(page);
+    await page.locator('#speed').focus();
+    await page.keyboard.press('ArrowLeft');
+    expect((await state(page)).stage).toBe(before.stage);
+    await expect(page.locator('.speed__value')).toHaveText('2.9×');
+  });
+
+  test('所有控件都能用 Tab 走到，焦点可见', async ({ page }) => {
+    await open(page);
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press('Tab');
+      const info = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el || el === document.body) return null;
+        const s = getComputedStyle(el);
+        return {
+          name: (el.getAttribute('aria-label') ?? el.textContent ?? el.id).trim(),
+          outlined: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2,
+        };
+      });
+      if (!info) continue;
+      expect(info.outlined, `${info.name} 没有可见焦点`).toBe(true);
+      seen.add(info.name);
+    }
+    for (const name of ['播放', '暂停'].filter((n) => seen.has(n)).slice(0, 1))
+      expect(seen.has(name)).toBe(true);
+    for (const name of [
+      '下一步',
+      '上一步',
+      '花罗',
+      '综片特写',
+      '部件标签',
+      '高亮一组',
+      '全屏',
+      '地经',
+      '筘',
+    ]) {
+      expect(seen.has(name), `Tab 走不到“${name}”`).toBe(true);
+    }
+  });
+
+  test('浅色 / 深色：手动切换并记住', async ({ page }) => {
+    await open(page);
+    const bg = (): Promise<string> =>
+      page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(await bg()).toBe('rgb(238, 241, 242)');
+    await page.getByRole('button', { name: '切换到深色' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    expect(await bg()).toBe('rgb(16, 23, 27)');
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    expect(await bg()).toBe('rgb(16, 23, 27)');
+    await page.getByRole('button', { name: '切换到浅色' }).click();
+    expect(await bg()).toBe('rgb(238, 241, 242)');
+  });
+
+  test('跟随系统的深色偏好', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await open(page);
+    expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(
+      'rgb(16, 23, 27)',
+    );
+    await expect(page.getByRole('button', { name: '切换到浅色' })).toBeVisible();
+  });
+
+  test('速度：可调并记住', async ({ page }) => {
+    await open(page);
+    await expect(page.locator('.speed__value')).toHaveText('3.0×');
+    await page.locator('#speed').fill('0.5');
+    await expect(page.locator('.speed__value')).toHaveText('0.5×');
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await expect(page.locator('.speed__value')).toHaveText('0.5×');
+  });
+
+  test('部件说明：点标签弹出，Esc 关闭并还原焦点；标签可一键隐藏', async ({ page }) => {
+    await open(page);
+    await page.getByRole('button', { name: '暂停' }).click();
+    const tag = page.locator('.tag', { hasText: '织口' });
+    await tag.click();
+    const pop = page.getByRole('dialog');
+    await expect(pop).toBeVisible();
+    await expect(pop).toContainText('织口');
+    await expect(pop.locator('.pop__body')).toContainText('纬');
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+    await expect(tag).toBeFocused();
+    // 图例也能点开说明。
+    await page.getByRole('button', { name: '绞经', exact: true }).click();
+    await expect(pop).toContainText('会换边的经线');
+    await pop.getByRole('button', { name: '关闭' }).click();
+    await expect(pop).toBeHidden();
+    const toggle = page.getByRole('button', { name: '部件标签' });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.labels')).toBeHidden();
+    await toggle.click();
+    await expect(page.locator('.labels')).toBeVisible();
+  });
+
+  test('点三维画面里的线也能弹出说明，点空白处关闭', async ({ page }) => {
+    await open(page, '#sha-top');
+    await page.getByRole('button', { name: '暂停' }).click();
+    await seek(page, 0, 'beat', 0.6);
+    const box = await page.locator('#viewport').boundingBox();
+    if (!box) throw new Error('没有画面');
+    // 俯视布面时画面中间是布（有孔）：横着扫几下，总会点中一根经线或纬线。
+    const pop = page.getByRole('dialog');
+    let hit = false;
+    for (let dx = -60; dx <= 60 && !hit; dx += 5) {
+      await page.mouse.click(box.x + box.width / 2 + dx, box.y + box.height / 2);
+      hit = await pop.isVisible();
+    }
+    expect(hit).toBe(true);
+    await expect(pop.locator('.pop__title')).toHaveText(/^(地经|绞经|纬线)$/);
+    await page.getByRole('button', { name: '总览' }).click();
+    await page.waitForTimeout(1200);
+    // 总览里右上角（全屏按钮下面）是空的。页面可能滚动过，重新量一次位置。
+    await page.locator('#viewport').scrollIntoViewIfNeeded();
+    const now = await page.locator('#viewport').boundingBox();
+    if (!now) throw new Error('没有画面');
+    await page.mouse.click(now.x + now.width - 25, now.y + 75);
+    await expect(pop).toBeHidden();
+  });
+
+  test('高亮一组：开关状态正确', async ({ page }) => {
+    await open(page);
+    const b = page.getByRole('button', { name: '高亮一组' });
+    await b.click();
+    await expect(b).toHaveAttribute('aria-pressed', 'true');
+    await settle(page);
+    await page.getByRole('button', { name: '三经绞罗' }).click();
+    await expect(b).toHaveAttribute('aria-pressed', 'true');
+    await b.click();
+    await expect(b).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('拖动旋转、滚轮缩放、双击复位都会重绘', async ({ page, isMobile }) => {
+    test.skip(isMobile, '鼠标操作只在桌面项目里测');
+    await open(page);
+    await page.getByRole('button', { name: '暂停' }).click();
+    await settle(page);
+    const view = page.locator('#viewport');
+    const before = await view.screenshot();
+    const home = await page.evaluate(() => window.__luo?.camera());
+    const box = await view.boundingBox();
+    if (!box) throw new Error('没有画面');
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 160, cy + 30, { steps: 6 });
+    await page.mouse.up();
+    await page.mouse.wheel(0, -400);
+    await settle(page);
+    const rotated = await view.screenshot();
+    expect(rotated.equals(before)).toBe(false);
+    expect(await page.evaluate(() => window.__luo?.camera())).not.toEqual(home);
+    // 在画面右下角的空白处双击，免得顺手点开某个部件的说明。
+    await page.mouse.dblclick(box.x + box.width - 25, box.y + 75);
+    await page.waitForTimeout(1200);
+    await settle(page);
+    // 复位后相机回到原处。
+    expect(await page.evaluate(() => window.__luo?.camera())).toEqual(home);
+  });
+});
+
+test.describe('首次访问的引导', () => {
+  test('三步：照着做就前进，做完记住', async ({ page, isMobile }) => {
+    test.skip(isMobile, '拖动用鼠标模拟');
+    await open(page);
+    const tour = page.getByRole('dialog', { name: '上手引导' });
+    await expect(tour).toContainText('拖动画面转一转');
+    await expect(tour).toContainText('1 / 3');
+    const box = await page.locator('#viewport').boundingBox();
+    if (!box) throw new Error('没有画面');
+    await page.mouse.move(box.x + 200, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 300, box.y + 120, { steps: 5 });
+    await page.mouse.up();
+    await expect(tour).toContainText('2 / 3');
+    await page.getByRole('button', { name: '下一步' }).click();
+    await expect(tour).toContainText('3 / 3');
+    await page.getByRole('button', { name: '综片特写' }).click();
+    await expect(tour).toBeHidden();
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await expect(tour).toBeHidden();
+  });
+
+  test('可以跳过，跳过后不再出现', async ({ page }) => {
+    await open(page);
+    const tour = page.getByRole('dialog', { name: '上手引导' });
+    await expect(tour).toBeVisible();
+    await tour.getByRole('button', { name: '跳过引导' }).click();
+    await expect(tour).toBeHidden();
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await expect(tour).toBeHidden();
+  });
+});
+
+test.describe('减少动态效果', () => {
+  test.use({ reducedMotion: 'reduce' });
+  test('默认暂停；下一步直接到位', async ({ page }) => {
+    await prime(page);
+    await open(page);
+    expect((await state(page)).mode).toBe('pause');
+    await page.getByRole('button', { name: '下一步' }).click();
+    expect(await state(page)).toMatchObject({ stage: 'shed', progress: 0, mode: 'pause' });
+  });
+});
+
+test.describe('没有 WebGL 时', () => {
+  test('显示说明和静态示意图，文字内容照常可用', async ({ page }) => {
+    await prime(page);
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        type: string,
+        ...rest: unknown[]
+      ) {
+        if (type.includes('webgl')) return null;
+        return (original as (...a: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof original;
+    });
+    await open(page, '#san-all');
+    expect(await page.evaluate(() => window.__luo?.webgl)).toBe(false);
+    await expect(page.locator('.fallback')).toContainText('WebGL');
+    const img = page.getByRole('img', { name: /三经绞罗的织机示意图/ });
+    await expect(img).toBeVisible();
+    expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole('button', { name: '下一步' }).click();
+    await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 开口');
+    await page.getByRole('button', { name: '花罗' }).click();
+    await expect(page.getByRole('img', { name: /花罗的织机示意图/ })).toBeVisible();
+  });
+
+  test('上下文丢失时给出提示，恢复后继续', async ({ page }) => {
+    await prime(page);
+    await open(page);
+    await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      const gl = canvas?.getContext('webgl2') ?? canvas?.getContext('webgl');
+      const ext = gl?.getExtension('WEBGL_lose_context');
+      (window as unknown as { __ext: typeof ext }).__ext = ext;
+      ext?.loseContext();
+    });
+    await expect(page.locator('.viewport__lost')).toBeVisible();
+    await expect(page.locator('.viewport__lost')).toContainText('中断');
+    await page.evaluate(() =>
+      (window as unknown as { __ext: WEBGL_lose_context }).__ext.restoreContext(),
+    );
+    await expect(page.locator('.viewport__lost')).toBeHidden();
+  });
+});

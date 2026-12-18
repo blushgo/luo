@@ -1,0 +1,50 @@
+import { expect, test } from '@playwright/test';
+import { VIEWS, WEAVES, expectLabelsApart, open, prime, seek } from './helpers';
+import type { Stage } from './helpers';
+
+/**
+ * 视觉回归：7 种组织 × 5 个视角，桌面与手机各一套基线（共 70 张）。
+ * 画面固定在一个确定的状态上，所以截图可复现。
+ * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
+ */
+
+/** 每种组织截图时停在哪一梭：选一梭正在绞转的。花罗取花纹中间的第三梭。 */
+const PICK: Record<string, number> = {
+  gauze: 0,
+  hengluo3: 0,
+  hengluo5: 0,
+  zhiluo: 0,
+  sanjing: 0,
+  sijing: 2,
+  hualuo: 50,
+};
+
+/** 每个视角截图时停在哪个阶段：看梭口的停在开口末尾，看布面的停在打纬途中。 */
+const MOMENT: Record<string, [Stage, number]> = {
+  all: ['insert', 0.5],
+  fell: ['beat', 0.6],
+  heald: ['shed', 1],
+  side: ['insert', 0.5],
+  top: ['beat', 0.6],
+};
+
+test.use({ reducedMotion: 'reduce' });
+
+for (const weave of WEAVES) {
+  for (const view of VIEWS) {
+    test(`${weave.name} · ${view.name}`, async ({ page }) => {
+      await prime(page);
+      await open(page, `#${weave.slug}-${view.id}`);
+      const [stage, progress] = MOMENT[view.id] ?? ['shed', 1];
+      await seek(page, PICK[weave.id] ?? 0, stage, progress);
+      await page.evaluate(() => document.fonts.ready);
+      await expectLabelsApart(page);
+      // 页面不能横向溢出。
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(0);
+      await expect(page.locator('#viewport')).toHaveScreenshot(`${weave.id}-${view.id}.png`);
+    });
+  }
+}

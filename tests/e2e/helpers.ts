@@ -1,0 +1,97 @@
+import { expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+export const WEAVES = [
+  { id: 'gauze', slug: 'sha', name: '二经绞纱' },
+  { id: 'hengluo3', slug: 'heng3', name: '横罗·三梭' },
+  { id: 'hengluo5', slug: 'heng5', name: '横罗·五梭' },
+  { id: 'zhiluo', slug: 'zhi', name: '直罗' },
+  { id: 'sanjing', slug: 'san', name: '三经绞罗' },
+  { id: 'sijing', slug: 'si', name: '四经绞素罗' },
+  { id: 'hualuo', slug: 'hua', name: '花罗' },
+] as const;
+
+export const VIEWS = [
+  { id: 'all', name: '总览' },
+  { id: 'fell', name: '织口特写' },
+  { id: 'heald', name: '综片特写' },
+  { id: 'side', name: '侧看梭口' },
+  { id: 'top', name: '俯视布面' },
+] as const;
+
+export type Stage = 'twist' | 'shed' | 'insert' | 'beat' | 'takeup';
+
+interface State {
+  pick: number;
+  stage: Stage;
+  progress: number;
+  weave: string;
+  view: string;
+  mode: 'play' | 'pause' | 'step';
+}
+
+/** 预先写好 localStorage：默认跳过引导，免得挡住别的测试。 */
+export async function prime(
+  page: Page,
+  values: Record<string, string> = { tour: '1' },
+): Promise<void> {
+  await page.addInitScript((v) => {
+    try {
+      // 只在没有值时写入：这样测试里改过的设置在刷新后还在。
+      for (const [k, val] of Object.entries(v)) {
+        if (window.localStorage.getItem(`luo.${k}`) === null)
+          window.localStorage.setItem(`luo.${k}`, val);
+      }
+    } catch {
+      // 忽略
+    }
+  }, values);
+}
+
+export async function open(page: Page, hash = ''): Promise<void> {
+  await page.goto(`/${hash}`);
+  await page.waitForFunction(() => window.__luo !== undefined);
+  await settle(page);
+}
+
+/** 等两帧，让按需渲染和标签定位都完成。 */
+export async function settle(page: Page): Promise<void> {
+  await page.evaluate(
+    () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+  );
+}
+
+export async function state(page: Page): Promise<State> {
+  return page.evaluate(() => window.__luo?.state() as State);
+}
+
+export async function seek(
+  page: Page,
+  pick: number,
+  stage: Stage,
+  progress: number,
+): Promise<void> {
+  await page.evaluate(([p, s, t]) => window.__luo?.seek(p, s, t), [pick, stage, progress] as const);
+  await settle(page);
+}
+
+/** 画布上可见的标签两两不重叠。 */
+export async function expectLabelsApart(page: Page): Promise<void> {
+  const boxes = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.tag')]
+      .filter((el) => getComputedStyle(el).visibility === 'visible')
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return { name: el.textContent ?? '', x: r.left, y: r.top, w: r.width, h: r.height };
+      }),
+  );
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (!a || !b) continue;
+      const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      expect(overlap, `${a.name} 与 ${b.name} 重叠`).toBe(false);
+    }
+  }
+}

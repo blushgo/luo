@@ -242,9 +242,24 @@ describe('花罗', () => {
         }
       }
     }
-    // 菱形：1 + 3 + 5 + 3 + 1 格。
-    expect(flower).toBe(13);
+    // 菱形：1 + 5 + 9 + 5 + 1 格。
+    expect(flower).toBe(21);
     expect(ground).toBeGreaterThan(flower);
+  });
+
+  it('花纹区 motif 与走向一致：花部的绞经第 3 梭绕左邻，花部之外不会', () => {
+    const { motif, picks } = hualuo();
+    expect(motif).toBeDefined();
+    expect(motif).toHaveLength(picks.length);
+    picks.forEach((row, r) => {
+      row.forEach((cell, g) => {
+        const flower = motif?.[r]?.[g] === true;
+        if (r % 4 === 2) expect(cell.pos === -1).toBe(flower);
+      });
+    });
+    // 形状不对会被校验拦下。
+    const bad = { ...hualuo(), motif: [[true]] };
+    expect(validateWeave(bad).join()).toContain('motif');
   });
 
   it('菱形左右对称、上下对称', () => {
@@ -303,7 +318,16 @@ describe('花罗', () => {
       const back = (f.wireY[d.wireEye] as number) > 0.5;
       return a ? 'A' : b ? 'B' : back ? '0' : '?';
     });
-    expect(tops.join('')).toBe('BB0AAAAABBB');
+    expect(tops.join('')).toBe('0AAAAAAAAAB');
+    // 菱形较窄的那一圈：两边的地部向右绞，花部向左绞，左边缘外侧那根留在原位。
+    const g = computeFrame(m, { pick: 4 * 1 + 2 + m.period, stage: 'insert', progress: 0.5 });
+    const narrow = w.groups.map((grp) => {
+      const d = m.ends[grp.doup] as EndModel;
+      if ((g.wireY[d.wireA] as number) > 0.5) return 'A';
+      if ((g.wireY[d.wireB] as number) > 0.5) return 'B';
+      return (g.wireY[d.wireEye] as number) > 0.5 ? '0' : '?';
+    });
+    expect(narrow.join('')).toBe('BB0AAAAABBB');
   });
 
   it('布面留得更长：开场时能看到一个完整菱形', () => {

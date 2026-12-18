@@ -14,16 +14,23 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run test",
     "wireframe": "tsx scripts/wireframe.ts",
-    "font": "tsx scripts/subset-font.ts"
+    "font": "tsx scripts/subset-font.ts",
+    "perf": "tsx scripts/perf.ts",
+    "shots": "tsx scripts/screenshots.ts",
+    "e2e": "playwright test --trace off",
+    "e2e:update": "playwright test --trace off --update-snapshots"
   },
   "dependencies": {
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.63.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "eslint": "^10.17.0",
+    "playwright-core": "1.63.0",
     "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "~6.0",

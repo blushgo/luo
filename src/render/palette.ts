@@ -7,6 +7,8 @@ export const PALETTE = {
   wood: 0x7a5a3c,
   woodDark: 0x5c432c,
   steel: 0x9aa7ad,
+  /** 花部衬底：浅浅的陶土色，只起提示作用。 */
+  motif: 0xeeb29b,
   /** 四种综各用一种可分辨的色调。 */
   heald: {
     ground: 0x4f8fb3,

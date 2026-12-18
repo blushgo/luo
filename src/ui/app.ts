@@ -38,6 +38,12 @@ export interface LuoDebug {
   fps(): number;
   /** 最近若干帧里，模型计算加网格改写的平均耗时（毫秒）。 */
   cpuMs(): number;
+  /** 最近若干帧里，提交绘制（renderer.render）的平均耗时（毫秒）。 */
+  drawMs(): number;
+  /** 上一帧的三角形数和绘制调用数。 */
+  stats(): { triangles: number; calls: number };
+  /** 相机位置（没有三维画面时为空）。 */
+  camera(): number[];
   /** 是否有 WebGL 画面（否则是降级页）。 */
   webgl: boolean;
 }
@@ -85,6 +91,7 @@ export class App {
   private shownKey = '';
   private frames: number[] = [];
   private cpu: number[] = [];
+  private draw: number[] = [];
   private popOpener: HTMLElement | null = null;
   private tour: Tour | null = null;
   private size: [number, number] = [1, 1];
@@ -467,6 +474,9 @@ export class App {
       }
     });
     document.addEventListener('fullscreenchange', () => this.syncMax());
+    window
+      .matchMedia('(prefers-color-scheme: dark)')
+      .addEventListener('change', () => this.syncTheme());
 
     this.setSpeed(this.speed);
     this.syncTheme();
@@ -504,6 +514,9 @@ export class App {
       }),
       fps: () => this.frames.length,
       cpuMs: () => this.cpu.reduce((s, v) => s + v, 0) / Math.max(1, this.cpu.length),
+      drawMs: () => this.draw.reduce((s, v) => s + v, 0) / Math.max(1, this.draw.length),
+      stats: () => this.scene?.stats() ?? { triangles: 0, calls: 0 },
+      camera: () => this.scene?.rig.camera.position.toArray() ?? [],
       webgl: this.scene !== null,
     };
   }
@@ -700,7 +713,10 @@ export class App {
         scene.rig.tick(dt);
         again = true;
       }
+      const t0 = performance.now();
       if (scene.render()) {
+        this.draw.push(performance.now() - t0);
+        if (this.draw.length > 120) this.draw.shift();
         this.frames.push(now);
         while (this.frames.length && now - (this.frames[0] as number) > 1000) this.frames.shift();
       }
@@ -860,6 +876,8 @@ export class App {
     this.themeBtn.setAttribute('aria-label', label);
     this.themeBtn.title = label;
     this.themeBtn.replaceChildren(icon(dark ? 'sun' : 'moon'));
+    this.scene?.setDark(dark);
+    this.schedule();
   }
 
   private async drawFallback(): Promise<void> {

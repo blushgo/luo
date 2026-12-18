@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 检查、构建、端到端
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查、lint、单元测试
+        run: npm run check
+
+      - name: 构建
+        run: npm run build
+
+      - name: 首屏脚本体积（gzip ≤ 250 KB）
+        run: |
+          total=0
+          for f in dist/assets/index-*.js; do
+            size=$(gzip -9 -c "$f" | wc -c)
+            echo "$f: $size bytes gzip"
+            total=$((total + size))
+          done
+          test "$total" -le 256000
+
+      # 截图基线依赖字体：与本地生成基线时一致，用文泉驿正黑显示中文。
+      - name: 安装 Chromium 和中文字体
+        run: |
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+
+      - name: 端到端测试（流程、无障碍、截图比对）
+        run: npm run e2e
+
+      - name: 上传失败时的截图和报告
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7

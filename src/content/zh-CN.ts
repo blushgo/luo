@@ -128,7 +128,7 @@ const weaves: Content['weaves'] = {
     intro:
       '四经绞作地，二经绞起花：花部的绞经只和一侧的地经相绞，孔眼变得整齐，在网状的地上显出花纹。',
     watch:
-      '切到“俯视布面”：菱形花纹里，绞经在第三梭仍旧绕向左边，孔眼上下对齐；花纹外面是四经绞的网状地。这个菱形只是示意，不是某件文物的复原。',
+      '切到“俯视布面”：布面下垫着的浅色衬底标出了菱形花部。花部里的绞经第三梭仍旧绕向左边，只和一侧的地经相绞；衬底之外是四经绞的网状地。这个菱形只是示意，不是某件文物的复原。',
     mechanism:
       '每根绞经都要单独决定这一梭往哪边绞，综不再整片升降，而是每根综丝各自提起。花纹左边缘外侧的那根绞经，这一梭留在原位，免得和花部的绞经抢同一根地经。',
   },
@@ -298,7 +298,21 @@ export const zhCN: Content = {
     heritage:
       '杭罗织造技艺为国家级非物质文化遗产项目，并于 2009 年随“中国传统桑蚕丝织技艺”列入联合国教科文组织人类非物质文化遗产代表作名录；吴罗织造技艺（四经绞罗织造技艺）为江苏省级非物质文化遗产项目。',
     referencesTitle: '参考资料',
-    references: [],
+    references: [
+      {
+        text: '陈维稷主编：《中国纺织科学技术史（古代部分）》，北京：科学出版社，1984 年。',
+      },
+      {
+        text: 'Irene Emery, The Primary Structures of Fabrics: An Illustrated Classification. Washington, D.C.: The Textile Museum, 1966.',
+      },
+      {
+        text: 'Dorothy K. Burnham, Warp and Weft: A Textile Terminology. Toronto: Royal Ontario Museum, 1980.',
+      },
+      {
+        text: 'UNESCO, “Sericulture and silk craftsmanship of China”，人类非物质文化遗产代表作名录，2009 年列入。',
+        url: 'https://ich.unesco.org/en/RL/sericulture-and-silk-craftsmanship-of-china-00197',
+      },
+    ],
     shortcutsTitle: '键盘操作',
     shortcuts: '空格：播放或暂停；→：下一步；←：上一步；数字键 1–7：切换组织。',
   },

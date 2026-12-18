@@ -88,6 +88,12 @@ export function validateWeave(weave: WeaveDef): string[] {
     }
   });
   if (picks.length === 0) problems.push('没有任何一梭');
+  if (weave.motif) {
+    const ok =
+      weave.motif.length === picks.length &&
+      weave.motif.every((row) => row.length === groups.length);
+    if (!ok) problems.push('花纹区 motif 的形状与 picks 不一致');
+  }
   picks.forEach((row, r) => {
     if (row.length !== groups.length) problems.push(`第 ${r} 梭的组数不对`);
   });

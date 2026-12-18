@@ -84,6 +84,12 @@ export interface WeaveDef {
   beater: BeaterKind;
   /** 织口到卷布辊之间露出的布面长度。 */
   clothLength: number;
+  /**
+   * 花纹区（可选），形状与 {@link picks} 相同：`motif[r][g]` 为 true 表示这一梭这一组属于花部。
+   * 它不影响经纬线的走向（走向只由 picks 决定），只用来在布面下垫一块浅色衬底，
+   * 帮人看出花纹的轮廓。
+   */
+  motif?: boolean[][];
 }
 
 /**

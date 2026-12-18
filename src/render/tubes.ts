@@ -119,21 +119,57 @@ export class TubeBatch {
     const [ux, uy, uz] = this.up;
     const r = spec.radius;
     let v = (this.vertexStart[line] as number) * 3;
-    let tx = 0;
-    let ty = 0;
-    let tz = 1;
+    // 进、出两段的单位方向；零长度的段沿用上一个有效方向。
+    let ix = 0;
+    let iy = 0;
+    let iz = 1;
     for (let i = 0; i < spec.points; i++) {
       const k = Math.min(i, count - 1);
-      const a = Math.max(k - 1, 0) * 3;
-      const b = Math.min(k + 1, count - 1) * 3;
-      const dx = (pts[b] as number) - (pts[a] as number);
-      const dy = (pts[b + 1] as number) - (pts[a + 1] as number);
-      const dz = (pts[b + 2] as number) - (pts[a + 2] as number);
-      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (len > 1e-7) {
-        tx = dx / len;
-        ty = dy / len;
-        tz = dz / len;
+      const c3 = k * 3;
+      let ox1 = ix;
+      let oy1 = iy;
+      let oz1 = iz;
+      if (k + 1 < count) {
+        const dx = (pts[c3 + 3] as number) - (pts[c3] as number);
+        const dy = (pts[c3 + 4] as number) - (pts[c3 + 1] as number);
+        const dz = (pts[c3 + 5] as number) - (pts[c3 + 2] as number);
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len > 1e-6) {
+          ox1 = dx / len;
+          oy1 = dy / len;
+          oz1 = dz / len;
+        }
+      }
+      if (i === 0) {
+        ix = ox1;
+        iy = oy1;
+        iz = oz1;
+      }
+      // 圈放在进、出方向的角平分面上（斜接），拐角处管子才不会被掐细。
+      let tx = ix + ox1;
+      let ty = iy + oy1;
+      let tz = iz + oz1;
+      const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
+      if (tl > 1e-6) {
+        tx /= tl;
+        ty /= tl;
+        tz /= tl;
+      } else {
+        tx = ox1;
+        ty = oy1;
+        tz = oz1;
+      }
+      // 拐弯所在平面的法向（弯轴）和斜接的拉长系数。
+      let ax = iy * oz1 - iz * oy1;
+      let ay = iz * ox1 - ix * oz1;
+      let az = ix * oy1 - iy * ox1;
+      const al = Math.sqrt(ax * ax + ay * ay + az * az);
+      const cosHalf = tx * ix + ty * iy + tz * iz;
+      const miter = al > 1e-4 && k > 0 && k + 1 < count ? 1 / Math.max(cosHalf, 0.5) - 1 : 0;
+      if (al > 1e-4) {
+        ax /= al;
+        ay /= al;
+        az /= al;
       }
       // 法向 N = up 去掉切向分量；副法向 B = T × N。
       const d = ux * tx + uy * ty + uz * tz;
@@ -159,11 +195,17 @@ export class TubeBatch {
         normals[v] = ox;
         normals[v + 1] = oy;
         normals[v + 2] = oz;
-        positions[v] = px + r * ox;
-        positions[v + 1] = py + r * oy;
-        positions[v + 2] = pz + r * oz;
+        // 垂直于弯轴的分量按斜接系数拉长，沿弯轴的分量不变。
+        const along = ox * ax + oy * ay + oz * az;
+        const m = r * miter;
+        positions[v] = px + r * ox + m * (ox - along * ax);
+        positions[v + 1] = py + r * oy + m * (oy - along * ay);
+        positions[v + 2] = pz + r * oz + m * (oz - along * az);
         v += 3;
       }
+      ix = ox1;
+      iy = oy1;
+      iz = oz1;
     }
   }
 

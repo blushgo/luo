@@ -2,8 +2,8 @@ import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { NET_CYCLE, netLayout } from './sijing';
 
-/** 菱形每个循环的半宽（以绞经根数计）：1、3、5、3、1 根。 */
-const DIAMOND_HALF_WIDTHS = [0, 1, 2, 1, 0];
+/** 菱形每个循环的半宽（以绞经根数计）：1、5、9、5、1 根。 */
+const DIAMOND_HALF_WIDTHS = [0, 2, 4, 2, 0];
 /** 菱形之后留一个四梭循环的素地，再重复。 */
 const BLANK_CYCLES = 1;
 
@@ -30,9 +30,11 @@ export function inFlower(cycle: number, doup: number, doupCount: number): boolea
 export function hualuo(doupCount = 11): WeaveDef {
   const cycles = DIAMOND_HALF_WIDTHS.length + BLANK_CYCLES;
   const picks: PickCell[][] = [];
+  const motif: boolean[][] = [];
   for (let c = 0; c < cycles; c++) {
     for (let i = 0; i < 4; i++) {
       const row: PickCell[] = [];
+      motif.push(Array.from({ length: doupCount }, (_, k) => inFlower(c, k, doupCount)));
       for (let k = 0; k < doupCount; k++) {
         let next = { ...(NET_CYCLE[i] as PickCell) };
         if (i === 2) {
@@ -50,5 +52,6 @@ export function hualuo(doupCount = 11): WeaveDef {
     picks,
     beater: 'sword',
     clothLength: 15,
+    motif,
   };
 }
