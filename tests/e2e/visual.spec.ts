@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { VIEWS, WEAVES, clothReady, expectLabelsApart, open, prime, seek } from './helpers';
+import {
+  VIEWS,
+  WEAVES,
+  clothReady,
+  expectLabelsApart,
+  noClothGpu,
+  open,
+  prime,
+  seek,
+} from './helpers';
 import type { Stage } from './helpers';
 
 /**
@@ -168,8 +177,8 @@ for (const [slug, colors, file] of [
 }
 
 /**
- * 像真布的画法（纱线按受力后的位置）：素罗近看、起花远看、金线、宽花样各一张；
- * 再加一张不算受力的、一张把光挪到右下方压低了的。
+ * 像真布的画法（纱线按受力后的位置；用显卡画）：素罗近看、起花远看、金线、宽花样各一张；
+ * 再加一张不算受力的、一张把光挪到右下方压低了的；最后两张是用不了显卡时逐像素画的（素罗、金线）。
  */
 for (const [slug, zoom, file] of [
   ['si', 'near', 'fabric-sijing.png'],
@@ -179,8 +188,12 @@ for (const [slug, zoom, file] of [
   ['ping', 'far', 'fabric-pinghua-far.png'],
   ['jin', 'near', 'fabric-zhijin.png'],
   ['hua.juancao', 'far', 'fabric-hualuo-juancao-far.png'],
+  ['si', 'near', 'fabric-sijing-cpu.png'],
+  ['jin', 'near', 'fabric-zhijin-cpu.png'],
 ] as const) {
   test(`像真布 · 织成的布 · ${file}`, async ({ page }) => {
+    const cpu = file.includes('-cpu');
+    if (cpu) await noClothGpu(page);
     await prime(page, {
       tour: '1',
       clothLook: 'fabric',
@@ -191,6 +204,10 @@ for (const [slug, zoom, file] of [
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);
     await clothReady(page);
+    await expect(page.locator('#cloth').getByRole('img')).toHaveAttribute(
+      'data-renderer',
+      cpu ? 'cpu' : 'gpu',
+    );
     await expect(page.locator('#cloth')).toHaveScreenshot(file);
   });
 }

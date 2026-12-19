@@ -112,6 +112,24 @@ export async function clothReady(page: Page): Promise<void> {
   });
 }
 
+/**
+ * 让“像真布”用不了显卡（它那张画布建不起 WebGL2），退回逐像素的画法。要在打开页面之前调用。
+ * 三维画面不受影响。
+ */
+export async function noClothGpu(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (
+      this: HTMLCanvasElement,
+      type: string,
+      ...rest: unknown[]
+    ) {
+      if (type === 'webgl2' && this.classList.contains('cloth__gl')) return null;
+      return (original as (...a: unknown[]) => unknown).call(this, type, ...rest);
+    } as typeof original;
+  });
+}
+
 /** 布样画布上偏橙红的像素占比：“标出花部”时花部的纱是这个颜色，丝色和衬底都不是。 */
 export async function clothMarked(page: Page): Promise<number> {
   return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {

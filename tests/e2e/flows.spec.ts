@@ -4,6 +4,7 @@ import {
   clothPixels,
   clothReady,
   clothTone,
+  noClothGpu,
   open,
   prime,
   seek,
@@ -1015,7 +1016,7 @@ test.describe('织成的布', () => {
     const right = await clothTone(page);
     // 光从右边来和从左边来一样，是经线亮。
     expect(above.r - above.b).toBeGreaterThan(right.r - right.b + 3);
-    // 拖的时候画的是草稿，松手后是照常画的：刷新后从头画出来的和它一样。
+    // 松手后画的和刷新后从头画出来的一样。
     const dragged = (await clothPixels(page)).sum;
     await page.reload();
     await page.waitForFunction(() => window.__luo !== undefined);
@@ -1031,7 +1032,64 @@ test.describe('织成的布', () => {
     }
   });
 
-  test('光：草稿先画出来时还不算画完，要等完整的一张才撤掉“正在画”', async ({ page }) => {
+  test('显卡：像真布用显卡画，看结构不用；拖着光走的每一帧都是完整的一张；用不了显卡时退回逐像素的画法，颜色相近', async ({
+    page,
+  }) => {
+    await prime(page, {
+      tour: '1',
+      clothLook: 'fabric',
+      clothColors: 'dyed',
+      clothWarp: 'indigo',
+      clothWeft: 'red',
+    });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('data-renderer', 'gpu');
+    await card.getByRole('button', { name: '看结构', exact: true }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('data-renderer', 'cpu');
+    await card.getByRole('button', { name: '像真布', exact: true }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('data-renderer', 'gpu');
+    const start = (await clothPixels(page)).sum;
+
+    // 只挪、不松手（只有 input，没有 change）：画出来的已经是完整的一张，松手后不变；这时还没记住。
+    const move = (type: 'input' | 'change'): Promise<void> =>
+      card.getByRole('slider', { name: '光的方向' }).evaluate((el: HTMLInputElement, t) => {
+        el.value = '180';
+        el.dispatchEvent(new Event(t, { bubbles: true }));
+      }, type);
+    await move('input');
+    await clothReady(page);
+    const moving = (await clothPixels(page)).sum;
+    expect(moving).not.toBe(start);
+    expect(await page.evaluate(() => localStorage.getItem('luo.clothLightAz'))).toBeNull();
+    await move('change');
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(moving);
+    expect(await page.evaluate(() => localStorage.getItem('luo.clothLightAz'))).toBe('180');
+    const gpu = await clothTone(page);
+
+    // 同一状态、用不了显卡：逐像素画，纱的不匀各有各的随机，整体颜色差不多。
+    const other = await page.context().newPage();
+    await noClothGpu(other);
+    await open(other, '#heng3-top');
+    await clothReady(other);
+    await expect(other.locator('#cloth').getByRole('img')).toHaveAttribute('data-renderer', 'cpu');
+    await expect(other.locator('#cloth').getByRole('slider', { name: '光的方向' })).toHaveValue(
+      '180',
+    );
+    const cpu = await clothTone(other);
+    for (const k of ['r', 'g', 'b'] as const) expect(Math.abs(gpu[k] - cpu[k])).toBeLessThan(4);
+    await other.close();
+  });
+
+  test('光：用不了显卡时拖着光走先画草稿；草稿先画出来还不算画完，要等完整的一张才撤掉“正在画”', async ({
+    page,
+  }) => {
+    await noClothGpu(page);
     // 把“稍等片刻再发”的那一下拉长：机器快的时候草稿会赶在完整的一张发出去之前回来，这里让它每次都这样。
     await page.addInitScript(() => {
       const original = window.setTimeout.bind(window);
@@ -1042,6 +1100,7 @@ test.describe('织成的布', () => {
     await open(page, '#heng3-top');
     const card = page.locator('#cloth');
     await clothReady(page);
+    await expect(card.getByRole('img')).toHaveAttribute('data-renderer', 'cpu');
     await card.getByRole('slider', { name: '光的方向' }).fill('180');
     await clothReady(page);
     const settled = (await clothPixels(page)).sum;
@@ -1249,6 +1308,12 @@ test.describe('织成的布', () => {
     await page.getByRole('button', { name: '二经绞纱' }).click();
     await clothReady(page);
     expect((await clothPixels(page)).sum).not.toBe(before.sum);
+    // 像真布要的纱的位置也改在主线程算，再交给显卡画。
+    await page.locator('#cloth').getByRole('button', { name: '像真布', exact: true }).click();
+    await clothReady(page);
+    await expect(page.locator('#cloth').getByRole('img')).toHaveAttribute('data-renderer', 'gpu');
+    await expect(page.locator('.cloth__status')).toHaveText('');
+    expect((await clothPixels(page)).yarn).toBeGreaterThan(0.3);
   });
 
   test('连点几下只留最后一次的结果', async ({ page }) => {
@@ -1339,9 +1404,14 @@ test.describe('没有 WebGL 时', () => {
     await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 开口');
     await page.getByRole('button', { name: '花罗', exact: true }).click();
     await expect(page.getByRole('img', { name: /花罗的织机示意图/ })).toBeVisible();
-    // 织成的布不用 WebGL，照常画。
+    // 织成的布照常画：看结构本来就不用 WebGL，像真布退回逐像素的画法。
     await clothReady(page);
     expect((await clothPixels(page)).yarn).toBeGreaterThan(0.5);
+    const cloth = page.locator('#cloth');
+    await cloth.getByRole('button', { name: '像真布', exact: true }).click();
+    await clothReady(page);
+    await expect(cloth.getByRole('img')).toHaveAttribute('data-renderer', 'cpu');
+    expect((await clothPixels(page)).yarn).toBeGreaterThan(0.3);
   });
 
   test('上下文丢失时给出提示，恢复后继续', async ({ page }) => {

@@ -52,13 +52,17 @@ export function renderSwatchRequest(req: SwatchRequest): SwatchResponse {
   if (kept?.key !== key) {
     // 先放掉上一份再算，免得两份同时占着内存。
     kept = null;
-    const def = req.motif
-      ? WEAVES[req.weave](req.motif, req.scale, motifWidth(req.motif, req.scale))
-      : WEAVES[req.weave]();
-    const model = buildLoom(def);
+    const model = modelOf(req);
     const ideal = buildSwatch(model, req.width, req.length);
     const swatch = req.relax
-      ? { ...ideal, yarns: tileCell(relaxed(req, model), req.width, req.length) }
+      ? {
+          ...ideal,
+          yarns: tileCell(
+            relaxed({ ...req, thickness: req.style.thickness }, model),
+            req.width,
+            req.length,
+          ),
+        }
       : ideal;
     kept = { key, swatch, buffer: rasterizeGeometry(swatch, req.pxWidth, req.pxHeight, req.style) };
   }
@@ -93,15 +97,50 @@ function geometryKey(req: SwatchRequest): string {
   ].join(':');
 }
 
+/** 要一个循环单元里各根纱的位置（显卡的画法用：整块布由它横竖平铺出来）。 */
+export interface CellRequest {
+  kind: 'cell';
+  /** 原样带回去，用来认是不是最近要的那一个。 */
+  key: string;
+  weave: WeaveId;
+  motif: Motif | null;
+  scale: MotifScale;
+  /** 纱线粗细相对模型的倍数（受力时接触按它算）。 */
+  thickness: number;
+  /** 受力后的位置，还是动画里那套理想的走法。 */
+  relax: boolean;
+}
+
+export interface CellResponse {
+  kind: 'cell';
+  key: string;
+  cell: ClothCell;
+}
+
+export function cellRequest(req: CellRequest): CellResponse {
+  const model = modelOf(req);
+  return { kind: 'cell', key: req.key, cell: req.relax ? relaxed(req, model) : buildCell(model) };
+}
+
+function modelOf(req: Pick<CellRequest, 'weave' | 'motif' | 'scale'>): LoomModel {
+  const def = req.motif
+    ? WEAVES[req.weave](req.motif, req.scale, motifWidth(req.motif, req.scale))
+    : WEAVES[req.weave]();
+  return buildLoom(def);
+}
+
 /** 松弛算一次要几百毫秒到一两秒，结果按组织、花样、粗细记下最近的几个：换远近、换颜色都不用重算。 */
 const cells = new Map<string, ClothCell>();
 const KEEP = 3;
 
-function relaxed(req: SwatchRequest, model: LoomModel): ClothCell {
-  const key = [req.weave, req.motif, req.scale, req.style.thickness].join(':');
+function relaxed(
+  req: Pick<CellRequest, 'weave' | 'motif' | 'scale' | 'thickness'>,
+  model: LoomModel,
+): ClothCell {
+  const key = [req.weave, req.motif, req.scale, req.thickness].join(':');
   let cell = cells.get(key);
   if (!cell) {
-    cell = relaxCell(buildCell(model), { thickness: req.style.thickness }).cell;
+    cell = relaxCell(buildCell(model), { thickness: req.thickness }).cell;
     if (cells.size >= KEEP) cells.delete(cells.keys().next().value as string);
     cells.set(key, cell);
   }

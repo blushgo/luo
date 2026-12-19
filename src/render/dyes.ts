@@ -42,3 +42,8 @@ export function dyeOf(y: Pick<SwatchYarn, 'kind' | 'lane'>, dye: Dye): number {
   const other = striped && mod(Math.floor(y.lane / DYE_BAND), 2) === 1;
   return DYE_COLORS[weft !== other ? dye.weft : dye.warp];
 }
+
+/** 色织时经线、纬线各自的颜色（0xRRGGBB）。 */
+export function dyeColors(dye: Dye): [number, number] {
+  return [DYE_COLORS[dye.warp], DYE_COLORS[dye.weft]];
+}

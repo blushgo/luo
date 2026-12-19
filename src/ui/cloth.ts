@@ -3,8 +3,10 @@ import { MOTIF_WIDTH, motifWidth } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
 import { DYE_COLORS, DYE_IDS, DYE_PATTERNS } from '../render/dyes';
 import type { Dye, DyeId, DyePattern } from '../render/dyes';
+import { buildMesh, cellPositions } from '../render/clothmesh';
+import type { ClothGL } from '../render/clothgl';
 import type { FabricLook, Light, SwatchColors } from '../render/swatch2d';
-import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
+import type { CellRequest, CellResponse, SwatchRequest, SwatchResponse } from '../render/swatchjob';
 import { h } from './dom';
 import { motifCopy } from './motif';
 import { load, save } from './storage';
@@ -54,7 +56,11 @@ const MAX_PIXELS = 1_100_000;
 
 /**
  * “织成的布”卡片：把当前组织（和花样）织成一块布的示意图。
- * 计算放在后台线程；卡片滚进视野后才画，换组织时若不在视野里就等下次进来再画。
+ * 卡片滚进视野后才画，换组织时若不在视野里就等下次进来再画。
+ *
+ * 两条画法：
+ * - 看结构，以及用不了 WebGL2 时的像真布：在后台线程里逐像素算好整张图（swatch2d），传回来贴上。
+ * - 像真布：后台线程只算纱的位置，交给显卡画（clothgl）；位置到手之后，换光、换颜色、换远近都是当场重画一帧。
  */
 export class ClothCard {
   readonly el: HTMLElement;
@@ -104,6 +110,14 @@ export class ClothCard {
   private worker: Worker | null | undefined;
   /** 发出去还没画完的最近一次请求：后台线程出错时拿它到主线程重算。 */
   private pending: SwatchRequest | null = null;
+  /** 显卡的画法：undefined 为还没试过，null 为用不了（改用逐像素的画法）。 */
+  private gpu: ClothGL | null | undefined;
+  private gpuLoading = false;
+  /** 显卡里现在放着哪个循环单元的纱（用请求的键表示），以及最近向后台线程要的是哪个。 */
+  private cellHeld = '';
+  private cellAsked: CellRequest | null = null;
+  /** 已经约好下一帧用显卡重画。 */
+  private frame = 0;
 
   constructor(private readonly t: Content) {
     const c = t.cloth;
@@ -353,6 +367,11 @@ export class ClothCard {
       this.request();
       return;
     }
+    // 显卡画得快，用不着草稿：每一帧都照常画。
+    if (this.canPaint()) {
+      if (this.visible) this.schedulePaint();
+      return;
+    }
     this.drafting = true;
     // 一次只画一张草稿：上一张（或一次完整的绘制）还没回来，就等它回来再画。
     if (this.seq !== this.done) this.queued = true;
@@ -460,6 +479,11 @@ export class ClothCard {
     clearTimeout(this.timer);
     this.timer = 0;
     if (!this.weave) return;
+    // 纱的位置已经在显卡里：下一帧直接重画，不用等。
+    if (this.visible && this.canPaint()) {
+      this.schedulePaint();
+      return;
+    }
     // 不在视野里时先标成“待更新”，滚进来再画。
     this.setBusy(true);
     if (this.visible)
@@ -475,12 +499,10 @@ export class ClothCard {
     this.status.textContent = busy ? this.t.cloth.loading : '';
   }
 
-  private send(): void {
+  /** 现在该画多大、多宽的一块布、什么颜色。画布还没有宽度（或还没有组织）时为 null。 */
+  private layout(): Layout | null {
     const cssW = this.canvas.clientWidth;
-    if (!this.weave || cssW === 0) {
-      this.setBusy(false);
-      return;
-    }
+    if (!this.weave || cssW === 0) return null;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     let pxW = Math.round(cssW * dpr);
     let pxH = Math.round(pxW / ASPECT);
@@ -494,7 +516,33 @@ export class ClothCard {
     const width = FIELD[this.look][this.zoom] * (this.zoom === 'far' ? Math.min(span, 2) : 1);
     const colors = this.shownColors();
     const dye = colors === 'dyed' ? this.dye : null;
+    const perUnit = pxW / width;
+    return {
+      weave: this.weave,
+      pxW,
+      pxH,
+      width,
+      colors,
+      dye,
+      perUnit,
+      backing: dye && this.look === 'fabric' ? BACKING_DYED_FABRIC : BACKING[this.look],
+      // 每个模型单位像素少（远看、普通屏）时多取样，纱的边缘才不起锯齿；像真布远看时纱只有两三个像素粗，取 3 样。
+      samples: perUnit >= 60 ? 1 : this.look === 'fabric' && perUnit < 24 ? 3 : 2,
+    };
+  }
+
+  private send(): void {
+    const v = this.layout();
+    if (!v) {
+      this.setBusy(false);
+      return;
+    }
     const fabric = this.look === 'fabric';
+    if (fabric && this.gpu !== null) {
+      this.sendCell(v);
+      return;
+    }
+    const { pxW, pxH, width, colors, dye } = v;
     // 草稿：隔几个像素算一个。只有像真布才有光可拖。
     const step =
       fabric && this.drafting
@@ -513,7 +561,6 @@ export class ClothCard {
       pxW,
       pxH,
     ].join(':');
-    const perUnit = pxW / width;
     // 与画布上的、或正在算的最近一次相同，就不再算。
     if (this.seq === this.done ? key === this.drawn : key === this.keys.get(this.seq)) {
       if (this.seq === this.done) this.setBusy(false);
@@ -521,7 +568,7 @@ export class ClothCard {
     }
     const req: SwatchRequest = {
       id: ++this.seq,
-      weave: this.weave,
+      weave: v.weave,
       motif: this.motif,
       scale: this.scale,
       width,
@@ -530,12 +577,11 @@ export class ClothCard {
       pxHeight: pxH,
       relax: this.relaxed(),
       style: {
-        scale: perUnit,
+        scale: v.perUnit,
         thickness: THICKNESS[this.look],
         colors,
-        backing: dye && this.look === 'fabric' ? BACKING_DYED_FABRIC : BACKING[this.look],
-        // 每个模型单位像素少（远看、普通屏）时多取样，纱的边缘才不起锯齿；像真布远看时纱只有两三个像素粗，取 3 样。
-        samples: perUnit >= 60 ? 1 : this.look === 'fabric' && perUnit < 24 ? 3 : 2,
+        backing: v.backing,
+        samples: v.samples,
         ...(fabric ? { fabric: { ...FABRIC, light: this.light } } : {}),
         ...(dye ? { dye } : {}),
       },
@@ -546,6 +592,139 @@ export class ClothCard {
     const worker = this.ensureWorker();
     if (worker) worker.postMessage(req);
     else this.runLocal(req);
+  }
+
+  /** 显卡里要放哪个循环单元的纱：组织、花样、受不受力。 */
+  private cellKey(): string {
+    return [this.weave, this.motif, this.scale, this.relaxed()].join(':');
+  }
+
+  /** 像真布、显卡可用、纱的位置也已经在显卡里：可以当场重画。 */
+  private canPaint(): boolean {
+    return this.look === 'fabric' && !!this.gpu?.ready && this.cellHeld === this.cellKey();
+  }
+
+  /** 显卡的画法：先备好显卡，再向后台线程要纱的位置；都齐了就画。 */
+  private sendCell(v: Layout): void {
+    if (this.gpu === undefined) {
+      if (this.gpuLoading) return;
+      this.gpuLoading = true;
+      const settle = (gpu: ClothGL | null): void => {
+        this.gpuLoading = false;
+        this.gpu = gpu;
+        this.request();
+      };
+      import('../render/clothgl').then(
+        (m) => {
+          let gpu: ClothGL | null = null;
+          try {
+            gpu = new m.ClothGL();
+          } catch {
+            // 没有 WebGL2，或着色器编译不过：改用逐像素的画法。
+          }
+          settle(gpu);
+        },
+        () => settle(null),
+      );
+      return;
+    }
+    if (this.canPaint()) {
+      this.schedulePaint();
+      return;
+    }
+    const key = this.cellKey();
+    if (this.cellAsked?.key === key) return;
+    const req: CellRequest = {
+      kind: 'cell',
+      key,
+      weave: v.weave,
+      motif: this.motif,
+      scale: this.scale,
+      thickness: THICKNESS.fabric,
+      relax: this.relaxed(),
+    };
+    this.cellAsked = req;
+    const worker = this.ensureWorker();
+    if (worker) worker.postMessage(req);
+    else this.runLocalCell(req);
+  }
+
+  private runLocalCell(req: CellRequest): void {
+    import('../render/swatchjob')
+      .then((m) => this.receiveCell(m.cellRequest(req)))
+      .catch(() => {
+        if (this.cellAsked !== req) return;
+        this.cellAsked = null;
+        this.setBusy(false);
+        this.status.textContent = this.t.cloth.failed;
+      });
+  }
+
+  /** 纱的位置到了：交给显卡，然后画。 */
+  private receiveCell(res: CellResponse): void {
+    if (res.key !== this.cellAsked?.key || !this.gpu) return;
+    this.cellAsked = null;
+    this.gpu.setMesh(buildMesh(res.cell));
+    this.gpu.setPositions(cellPositions(res.cell));
+    this.cellHeld = res.key;
+    // 等的时候又换了组织或画法：照现在的状态再来一次。
+    if (this.visible && this.canPaint()) this.schedulePaint();
+    else this.request();
+  }
+
+  /** 约好下一帧用显卡重画（一帧里约几次也只画一次）。这一小会儿只标“正在画”，不出文字。 */
+  private schedulePaint(): void {
+    this.el.setAttribute('aria-busy', 'true');
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.paint();
+    });
+  }
+
+  private paint(): void {
+    const v = this.layout();
+    const gpu = this.gpu;
+    if (!v || !gpu || !this.canPaint()) {
+      this.request();
+      return;
+    }
+    let ok = false;
+    try {
+      ok = gpu.draw({
+        pxWidth: v.pxW,
+        pxHeight: v.pxH,
+        width: v.width,
+        length: v.width / ASPECT,
+        thickness: THICKNESS.fabric,
+        // 显卡上多取样不费事：近看也取 2 样（取样点太多时显卡那边会自己减）。
+        samples: Math.max(2, v.samples),
+        backing: v.backing,
+        fabric: { ...FABRIC, light: this.light },
+        dye: v.dye,
+      });
+    } catch {
+      // 显卡上出了错（比如显存不够）：下面改用逐像素的画法。
+    }
+    const ctx = ok ? this.canvas.getContext('2d') : null;
+    if (!ctx) {
+      // 显卡画不了了（上下文丢了）：以后都用逐像素的画法。
+      this.gpu = null;
+      this.cellHeld = '';
+      this.request();
+      return;
+    }
+    // 正在后台线程里算的那一张作废。
+    this.done = ++this.seq;
+    this.pending = null;
+    this.drawn = '';
+    if (this.canvas.width !== v.pxW || this.canvas.height !== v.pxH) {
+      this.canvas.width = v.pxW;
+      this.canvas.height = v.pxH;
+    }
+    ctx.drawImage(gpu.canvas, 0, 0);
+    this.canvas.dataset.renderer = 'gpu';
+    this.setBusy(false);
   }
 
   /** 在主线程算：没有后台线程，或者后台线程出了错时用。 */
@@ -568,6 +747,7 @@ export class ClothCard {
       ?.putImageData(new ImageData(res.data, res.pxWidth, res.pxHeight), 0, 0);
     this.drawn = key;
     this.done = res.id;
+    this.canvas.dataset.renderer = 'cpu';
     // 这一张（比如拖光时的草稿）回来时，后面还排着一次没发出去的：那一次画完才算画完。
     if (!this.timer) this.setBusy(false);
     // 画这一张的时候光又动了：接着画下一张草稿。
@@ -602,13 +782,17 @@ export class ClothCard {
         const worker = new Worker(new URL('../render/swatch.worker.ts', import.meta.url), {
           type: 'module',
         });
-        worker.onmessage = (e: MessageEvent<SwatchResponse>) => this.receive(e.data);
+        worker.onmessage = (e: MessageEvent<SwatchResponse | CellResponse>) => {
+          if ('kind' in e.data) this.receiveCell(e.data);
+          else this.receive(e.data);
+        };
         const broken = (e: Event): void => {
           e.preventDefault();
           if (this.worker !== worker) return;
           worker.terminate();
           this.worker = null;
           if (this.pending) this.runLocal(this.pending);
+          if (this.cellAsked) this.runLocalCell(this.cellAsked);
         };
         worker.onerror = broken;
         worker.onmessageerror = broken;
@@ -619,6 +803,21 @@ export class ClothCard {
     }
     return this.worker;
   }
+}
+
+/** 一次绘制的版面：多少像素、看多宽、什么颜色。 */
+interface Layout {
+  weave: WeaveId;
+  pxW: number;
+  pxH: number;
+  /** 布样的宽（模型单位）。 */
+  width: number;
+  colors: SwatchColors;
+  dye: Dye | null;
+  /** 每个模型单位多少像素。 */
+  perUnit: number;
+  backing: number;
+  samples: number;
 }
 
 /** 存下来的字符串是不是这几个值之一。 */
