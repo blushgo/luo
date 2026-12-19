@@ -31,6 +31,7 @@ interface State {
   progress: number;
   weave: string;
   motif: string | null;
+  scale: number | null;
   view: string;
   mode: 'play' | 'pause' | 'step';
 }

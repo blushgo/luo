@@ -1,5 +1,5 @@
-import { WEAVE_IDS, WEAVE_MOTIFS } from '../core';
-import type { MotifId, WeaveId } from '../core';
+import { MOTIF_SCALES, WEAVE_IDS, WEAVE_MOTIFS } from '../core';
+import type { MotifId, MotifScale, WeaveId } from '../core';
 import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
 
@@ -23,6 +23,8 @@ export interface Route {
   view: ViewId;
   /** 花样；只对能换花样的组织有意义，省略即默认花样。 */
   motif?: MotifId;
+  /** 花样的放大倍数；只对能换花样的组织有意义，省略即原大。 */
+  scale?: MotifScale;
 }
 
 export const DEFAULT_ROUTE: Route = { weave: 'gauze', view: 'all' };
@@ -34,22 +36,37 @@ export function motifOf(route: Route): MotifId | null {
   return route.motif && options.includes(route.motif) ? route.motif : (options[0] ?? null);
 }
 
+/** 这条路由实际用的放大倍数：组织不能换花样时为 null，省略时为 1。 */
+export function scaleOf(route: Route): MotifScale | null {
+  if (!WEAVE_MOTIFS[route.weave]) return null;
+  return route.scale && MOTIF_SCALES.includes(route.scale) ? route.scale : 1;
+}
+
 /**
  * 解析 hash；认不出的部分退回默认值。
- * 花样写在组织短名后面，用点隔开，例如 `#hua.bei-top`；默认花样不写。
+ * 花样和放大倍数写在组织短名后面，用点隔开，例如 `#hua.bei-top`、`#hua.ling.2-top`；
+ * 默认花样、原大都不写（放大时花样总要写出来）。
  */
 export function parseRoute(hash: string): Route {
   const [wm = '', v] = hash.replace(/^#/, '').split('-');
-  const [w, m] = wm.split('.');
+  const [w, m, z] = wm.split('.');
   const weave = WEAVE_IDS.find((id) => WEAVE_SLUGS[id] === w) ?? DEFAULT_ROUTE.weave;
   const view = VIEW_IDS.find((id) => id === v) ?? DEFAULT_ROUTE.view;
+  const route: Route = { weave, view };
   const options = WEAVE_MOTIFS[weave];
-  const motif = options?.slice(1).find((id) => id === m);
-  return motif ? { weave, view, motif } : { weave, view };
+  if (!options) return route;
+  const motif = options.slice(1).find((id) => id === m);
+  if (motif) route.motif = motif;
+  const scale = MOTIF_SCALES.find((s) => s > 1 && String(s) === z);
+  if (scale && options.some((id) => id === m)) route.scale = scale;
+  return route;
 }
 
 export function formatRoute(route: Route): string {
   const motif = motifOf(route);
-  const suffix = motif && motif !== WEAVE_MOTIFS[route.weave]?.[0] ? `.${motif}` : '';
+  const scale = scaleOf(route) ?? 1;
+  let suffix = '';
+  if (motif && scale > 1) suffix = `.${motif}.${scale}`;
+  else if (motif && motif !== WEAVE_MOTIFS[route.weave]?.[0]) suffix = `.${motif}`;
   return `#${WEAVE_SLUGS[route.weave]}${suffix}-${route.view}`;
 }

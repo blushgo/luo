@@ -1,7 +1,7 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { DEFAULT_MOTIF, motifCells } from './motifs';
-import type { MotifId } from './motifs';
+import type { MotifId, MotifScale } from './motifs';
 import { netLayout } from './sijing';
 
 /** 经线间距：比四经绞略宽，给筘齿留出位置。 */
@@ -20,8 +20,12 @@ const LEAD = 1;
  * 每格整体往后错开一梭，花部从奇数梭开始、占偶数梭：这样花部前一梭的平纹正好是绞经在上，
  * 绞经在两梭都压着纬线的时候换边。花样是示意，不对应具体文物。
  */
-export function jiaohua(doupCount = 11, motif: MotifId = DEFAULT_MOTIF): WeaveDef {
-  const grid = motifCells(motif, doupCount);
+export function jiaohua(
+  doupCount = 11,
+  motif: MotifId = DEFAULT_MOTIF,
+  scale: MotifScale = 1,
+): WeaveDef {
+  const grid = motifCells(motif, doupCount, scale);
   const period = grid.length * 4;
   const picks: PickCell[][] = [];
   const cells: boolean[][] = [];

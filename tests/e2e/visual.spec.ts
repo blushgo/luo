@@ -4,7 +4,8 @@ import type { Stage } from './helpers';
 
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面，
- * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色）；桌面与手机各一套基线（共 174 张）。
+ * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），和放大花样的三张；
+ * 桌面与手机各一套基线（共 180 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -109,4 +110,28 @@ for (const weave of WEAVES) {
       await expect(page.locator('#cloth')).toHaveScreenshot(c.file);
     });
   }
+}
+
+/** 放大的花样：三维画面里的一段，和织成的布远看。 */
+test('花罗 · 龟背 3 倍 · 俯视布面', async ({ page }) => {
+  await prime(page);
+  await open(page, '#hua.gui.3-top');
+  // 停在六边形下沿横穿画面那几梭：放大后三维画面只看得见中间一段。
+  await seek(page, 58, 'beat', 0.6);
+  await page.evaluate(() => document.fonts.ready);
+  await expectLabelsApart(page);
+  await expect(page.locator('#viewport')).toHaveScreenshot('hualuo-gui3-top.png');
+});
+
+for (const [slug, id, file] of [
+  ['ping.sanhua.2', 'pinghua', 'cloth-pinghua-sanhua2-far.png'],
+  ['jiao.sheng.3', 'jiaohua', 'cloth-jiaohua-sheng3-far.png'],
+] as const) {
+  test(`${id} · 放大花样 · 织成的布 · ${file}`, async ({ page }) => {
+    await prime(page, { tour: '1', clothZoom: 'far', clothColors: 'natural' });
+    await open(page, `#${slug}-top`);
+    await page.evaluate(() => document.fonts.ready);
+    await clothReady(page);
+    await expect(page.locator('#cloth')).toHaveScreenshot(file);
+  });
 }

@@ -1,7 +1,7 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { DEFAULT_MOTIF, motifCells } from './motifs';
-import type { MotifId } from './motifs';
+import type { MotifId, MotifScale } from './motifs';
 import { NET_CYCLE, netLayout } from './sijing';
 
 /** 花部的四梭：绞经留在原位，与地经一上一下织平纹。 */
@@ -24,8 +24,12 @@ export const PLAIN_CYCLE: PickCell[] = [
  *
  * 花样与花罗共用（见 {@link motifCells}），一格是四梭 × 一根绞经。花样是示意，不对应具体文物。
  */
-export function pinghua(doupCount = 11, motif: MotifId = DEFAULT_MOTIF): WeaveDef {
-  const grid = motifCells(motif, doupCount);
+export function pinghua(
+  doupCount = 11,
+  motif: MotifId = DEFAULT_MOTIF,
+  scale: MotifScale = 1,
+): WeaveDef {
+  const grid = motifCells(motif, doupCount, scale);
   const flower = (c: number, k: number): boolean => grid[c]?.[k] === true;
   const picks: PickCell[][] = [];
   const cells: boolean[][] = [];

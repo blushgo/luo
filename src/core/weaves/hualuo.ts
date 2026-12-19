@@ -1,7 +1,7 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { DEFAULT_MOTIF, motifCells } from './motifs';
-import type { MotifId } from './motifs';
+import type { MotifId, MotifScale } from './motifs';
 import { NET_CYCLE, netLayout } from './sijing';
 
 /**
@@ -13,8 +13,9 @@ export function inFlower(
   doup: number,
   doupCount: number,
   motif: MotifId = DEFAULT_MOTIF,
+  scale: MotifScale = 1,
 ): boolean {
-  return motifCells(motif, doupCount)[cycle]?.[doup] === true;
+  return motifCells(motif, doupCount, scale)[cycle]?.[doup] === true;
 }
 
 /**
@@ -27,8 +28,12 @@ export function inFlower(
  *
  * 花样见 {@link motifCells}；默认是菱纹，循环的相位让开场时一个完整的菱形正好在布面上。
  */
-export function hualuo(doupCount = 11, motif: MotifId = DEFAULT_MOTIF): WeaveDef {
-  const grid = motifCells(motif, doupCount);
+export function hualuo(
+  doupCount = 11,
+  motif: MotifId = DEFAULT_MOTIF,
+  scale: MotifScale = 1,
+): WeaveDef {
+  const grid = motifCells(motif, doupCount, scale);
   const flower = (c: number, k: number): boolean => grid[c]?.[k] === true;
   const picks: PickCell[][] = [];
   const cells: boolean[][] = [];

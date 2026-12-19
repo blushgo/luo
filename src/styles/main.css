@@ -806,6 +806,17 @@ button {
   fill: var(--line);
 }
 
+.motif__scale {
+  margin-top: 10px;
+}
+
+.motif__visible {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
 .motif__body > div:last-child {
   flex: 1 1 14em;
   min-width: 0;

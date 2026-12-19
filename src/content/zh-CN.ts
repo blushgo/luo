@@ -311,7 +311,13 @@ export const zhCN: Content = {
     jiaohua:
       '小图是一个循环：横向是织造的先后，一格四梭；竖向是一根根绞经。深色格是花部（二经绞），浅色格是地部（平纹）。花样都是示意。',
   },
-  motifPreview: (name) => `${name}花样的一个循环，深色格是花部`,
+  motifPreview: (name, visible) =>
+    `${name}花样的一个循环，深色格是花部${visible ? `；框出的是三维画面里看得见的中间 ${visible} 根绞经` : ''}`,
+  motifScaleLabel: '花样大小',
+  motifScales: { 1: '原大', 2: '2 倍', 3: '3 倍' },
+  motifScaleNote: (scale, doups, picks, visible) =>
+    `放大 ${scale} 倍：一格改用 ${scale} 根绞经、${scale} 个四梭循环，一个花样要 ${doups} 根绞经、${picks} 梭。花样比三维画面里的织机宽，画面里只看得见中间 ${visible} 根绞经那一段；整个花样见下面的“织成的布”。放大时斜边按格子重新顺过，仍是示意。`,
+  motifWithScale: (name, scale) => (scale === 1 ? name : `${name}，放大 ${scale} 倍`),
   viewLabel: '视角',
   views: viewNames,
   toggles: {

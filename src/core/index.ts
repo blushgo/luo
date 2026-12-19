@@ -20,6 +20,7 @@ export {
 export {
   DEFAULT_MOTIF,
   MOTIF_IDS,
+  MOTIF_SCALES,
   MOTIF_WIDTH,
   WEAVES,
   WEAVE_IDS,
@@ -30,6 +31,7 @@ export {
   inFlower,
   jiaohua,
   motifCells,
+  motifGrid,
   pinghua,
   sanjing,
   sijing,
@@ -37,4 +39,4 @@ export {
   zhiluo,
   zhuanghua,
 } from './weaves';
-export type { MotifId, WeaveId } from './weaves';
+export type { MotifId, MotifScale, WeaveId } from './weaves';

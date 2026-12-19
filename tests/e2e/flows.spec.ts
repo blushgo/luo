@@ -78,7 +78,7 @@ test.describe('基本流程', () => {
     page,
   }) => {
     await open(page, '#si-all');
-    const field = page.getByRole('group', { name: '花样' });
+    const field = page.getByRole('group', { name: '花样', exact: true });
     await expect(field).toBeHidden();
 
     await page.getByRole('button', { name: '花罗', exact: true }).click();
@@ -123,12 +123,12 @@ test.describe('基本流程', () => {
       'aria-pressed',
       'true',
     );
-    await expect(page.locator('.motif__note')).toContainText('地部（平纹）');
+    await expect(page.locator('.motif__note').first()).toContainText('地部（平纹）');
     await field.getByRole('button', { name: '龟背' }).click();
     await expect(page).toHaveURL(/#jiao\.gui-all$/);
     await page.getByRole('button', { name: '罗地平纹花' }).click();
     await expect(page).toHaveURL(/#ping-all$/);
-    await expect(page.locator('.motif__note')).toContainText('花部（平纹）');
+    await expect(page.locator('.motif__note').first()).toContainText('花部（平纹）');
 
     // 直接打开带花样的链接；换到别的组织时花样一栏消失。
     await open(page, '#hua.sanhua-fell');
@@ -140,6 +140,80 @@ test.describe('基本流程', () => {
     await expect(page).toHaveURL(/#zhi-fell$/);
     await expect(field).toBeHidden();
     expect((await state(page)).motif).toBeNull();
+  });
+
+  test('花样大小：放大写进地址栏，换花样时保留，换组织时复原；小图框出三维画面里的一段', async ({
+    page,
+  }) => {
+    await open(page, '#hua-top');
+    const sizes = page.getByRole('group', { name: '花样大小' });
+    const note = page.locator('.motif__scale-note');
+    await expect(sizes.getByRole('button', { name: '原大' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(note).toBeHidden();
+    await expect(
+      page.getByRole('img', { name: /菱纹花样的一个循环，深色格是花部$/ }),
+    ).toBeVisible();
+
+    await sizes.getByRole('button', { name: '2 倍' }).click();
+    await expect(page).toHaveURL(/#hua\.ling\.2-top$/);
+    await expect(sizes.getByRole('button', { name: '2 倍' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(sizes.getByRole('button', { name: '原大' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await expect(note).toBeVisible();
+    await expect(note).toContainText('22 根绞经、48 梭');
+    await expect(
+      page.getByRole('img', { name: /框出的是三维画面里看得见的中间 11 根绞经/ }),
+    ).toBeVisible();
+    await expect(page.locator('.motif__visible')).toHaveCount(1);
+    expect((await state(page)).scale).toBe(2);
+    expect((await state(page)).weave).toBe('hualuo');
+    await expect(page.locator('#scene-desc')).toContainText('菱纹，放大 2 倍');
+
+    // 换花样：倍数保留。
+    await page.getByRole('button', { name: '龟背' }).click();
+    await expect(page).toHaveURL(/#hua\.gui\.2-top$/);
+    await expect(sizes.getByRole('button', { name: '2 倍' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await sizes.getByRole('button', { name: '3 倍' }).click();
+    await expect(page).toHaveURL(/#hua\.gui\.3-top$/);
+    await expect(note).toContainText('33 根绞经、72 梭');
+
+    // 前进后退。
+    await page.goBack();
+    await expect(page).toHaveURL(/#hua\.gui\.2-top$/);
+    await expect(sizes.getByRole('button', { name: '2 倍' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.goForward();
+    await expect(page).toHaveURL(/#hua\.gui\.3-top$/);
+
+    // 织成的布跟着放大。
+    await clothReady(page);
+    await expect(page.locator('.cloth__canvas')).toHaveAttribute('aria-label', /龟背，放大 3 倍/);
+
+    // 回到原大，框和说明都消失；换组织时复原。
+    await sizes.getByRole('button', { name: '原大' }).click();
+    await expect(page).toHaveURL(/#hua\.gui-top$/);
+    await expect(note).toBeHidden();
+    await expect(page.locator('.motif__visible')).toHaveCount(0);
+    await sizes.getByRole('button', { name: '3 倍' }).click();
+    await page.getByRole('button', { name: '平纹地绞花' }).click();
+    await expect(page).toHaveURL(/#jiao-top$/);
+    expect((await state(page)).scale).toBe(1);
+    await page.getByRole('button', { name: '二经绞纱' }).click();
+    await expect(page.locator('.motif')).toBeHidden();
+    expect((await state(page)).scale).toBeNull();
   });
 
   test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {

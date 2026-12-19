@@ -3,10 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { headingChars } from '../../src/content/headings';
 import type { StageFacts } from '../../src/content/types';
 import { zhCN } from '../../src/content/zh-CN';
-import { MOTIF_IDS, STAGES, WEAVE_IDS, WEAVE_MOTIFS } from '../../src/core';
+import { MOTIF_IDS, MOTIF_SCALES, STAGES, WEAVE_IDS, WEAVE_MOTIFS } from '../../src/core';
 import { VIEW_IDS } from '../../src/render/camera';
 import { PART_IDS } from '../../src/render/scene';
-import { DEFAULT_ROUTE, WEAVE_SLUGS, formatRoute, motifOf, parseRoute } from '../../src/ui/route';
+import {
+  DEFAULT_ROUTE,
+  WEAVE_SLUGS,
+  formatRoute,
+  motifOf,
+  parseRoute,
+  scaleOf,
+} from '../../src/ui/route';
 
 /** 把文案对象里所有的字符串收集起来（函数不调用）。 */
 function strings(value: unknown, out: string[] = []): string[] {
@@ -50,7 +57,13 @@ describe('文案', () => {
       expect(m.desc.trim().length, id).toBeGreaterThan(0);
       expect(m.desc, id).not.toMatch(/\d{3,4}|出土|墓|朝|代表/);
     }
-    expect(zhCN.motifPreview('杯纹')).toContain('杯纹');
+    expect(zhCN.motifPreview('杯纹', null)).toContain('杯纹');
+    expect(zhCN.motifPreview('杯纹', 11)).toContain('11 根绞经');
+    expect(zhCN.motifScales).toEqual({ 1: '原大', 2: '2 倍', 3: '3 倍' });
+    const note = zhCN.motifScaleNote(2, 22, 48, 11);
+    for (const part of ['22 根绞经', '48 梭', '中间 11 根', '示意']) expect(note).toContain(part);
+    expect(zhCN.motifWithScale('龟背', 1)).toBe('龟背');
+    expect(zhCN.motifWithScale('龟背', 3)).toBe('龟背，放大 3 倍');
     // 能换花样的组织，其简介不应写死某一种花样。
     for (const id of Object.keys(WEAVE_MOTIFS) as (keyof typeof WEAVE_MOTIFS)[]) {
       expect(zhCN.weaves[id].watch).toContain('花样');
@@ -165,6 +178,39 @@ describe('地址栏状态', () => {
     expect(seen.size).toBe(combos * VIEW_IDS.length);
     expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'bei' })).toBe('#hua.bei-top');
     expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'ling' })).toBe('#hua-top');
+  });
+
+  it('花样大小 × 花样 × 视角都能写出再读回；原大不写，放大时花样总写出来', () => {
+    const seen = new Set<string>();
+    for (const weave of WEAVE_IDS) {
+      for (const motif of WEAVE_MOTIFS[weave] ?? []) {
+        for (const scale of MOTIF_SCALES) {
+          for (const view of VIEW_IDS) {
+            const back = parseRoute(formatRoute({ weave, view, motif, scale }));
+            expect(motifOf(back)).toBe(motif);
+            expect(scaleOf(back)).toBe(scale);
+            seen.add(formatRoute({ weave, view, motif, scale }));
+          }
+        }
+      }
+    }
+    expect(seen.size).toBe(3 * MOTIF_IDS.length * MOTIF_SCALES.length * VIEW_IDS.length);
+    expect(formatRoute({ weave: 'hualuo', view: 'top', scale: 2 })).toBe('#hua.ling.2-top');
+    expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'gui', scale: 3 })).toBe(
+      '#hua.gui.3-top',
+    );
+    expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'gui', scale: 1 })).toBe(
+      '#hua.gui-top',
+    );
+    expect(parseRoute('#hua.ling.2-top')).toEqual({ weave: 'hualuo', view: 'top', scale: 2 });
+    // 认不出的倍数、少了花样、不能换花样的组织：都按原大。
+    expect(parseRoute('#hua.bei.4-top')).toEqual({ weave: 'hualuo', view: 'top', motif: 'bei' });
+    expect(parseRoute('#hua.bei.1-top')).toEqual({ weave: 'hualuo', view: 'top', motif: 'bei' });
+    expect(parseRoute('#hua.2-top')).toEqual({ weave: 'hualuo', view: 'top' });
+    expect(parseRoute('#sha.ling.2-top')).toEqual({ weave: 'gauze', view: 'top' });
+    expect(scaleOf({ weave: 'gauze', view: 'top', scale: 2 })).toBeNull();
+    expect(scaleOf({ weave: 'jiaohua', view: 'top' })).toBe(1);
+    expect(formatRoute({ weave: 'gauze', view: 'top', scale: 2 })).toBe('#sha-top');
   });
 
   it('花样只对能换花样的组织有效，认不出的花样退回默认', () => {

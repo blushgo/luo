@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DIM, cellAt, computeFrame, gapOf } from '../../src/core';
-import { mod } from '../../src/core/math';
-import type { Frame, LoomModel, LoomState } from '../../src/core';
-import { atZ, weftYAtX } from './helpers/geometry';
-import { VARIANTS, loomOf, stageStarts } from './helpers/sim';
+import { DIM, cellAt, computeFrame, gapOf } from '../../../src/core';
+import { mod } from '../../../src/core/math';
+import type { Frame, LoomModel, LoomState } from '../../../src/core';
+import { atZ, weftYAtX } from './geometry';
+import { VARIANTS, loomOf, stageStarts } from './sim';
 
 /** 布面上第 row 梭纬线的 z。 */
 function rowZ(frame: Frame, row: number): number | undefined {
@@ -108,50 +108,60 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
   return { rows, crossings };
 }
 
-describe.each(VARIANTS)('%s：布面拓扑', (id) => {
-  const model = loomOf(id);
+/**
+ * 布面拓扑要把每种组织（含放大的花样，最长 96 梭）整整走一个循环，
+ * 按 VARIANTS 的下标分成 SHARDS 份，每份一个测试文件（topology-1 … topology-3），让 vitest 并行跑。
+ */
+export const SHARDS = 3;
 
-  it('每根纬线上下的经线与定义一致；每个绞口处绞经在纬线之上、地经之下', () => {
-    let rows = 0;
-    let crossings = 0;
-    for (const s of stageStarts(model, model.period + 1)) {
-      for (const progress of [0, 0.5]) {
-        const r = checkCloth(model, { ...s, progress });
-        rows += r.rows;
-        crossings += r.crossings;
-      }
-    }
-    expect(rows).toBeGreaterThan(100);
-    expect(crossings).toBeGreaterThan(50);
-  });
+export function topologySuite(shard: number): void {
+  describe.each(VARIANTS.filter((_, i) => i % SHARDS === shard))('%s：布面拓扑', (id) => {
+    const model = loomOf(id);
 
-  it('开场就有一段已织好的布，纬距与组织一致', () => {
-    const frame = computeFrame(model, { pick: 0, stage: 'shed', progress: 0 });
-    // 布里的纬线按梭号从新到旧排；每把梭子还连着一根"待投"的纱。
-    const rows: number[] = [];
-    const zs: number[] = [];
-    let pending = 0;
-    for (let i = 0; i < frame.weftCount; i++) {
-      if (frame.weftState[i] === 2) {
-        pending++;
-        continue;
+    it('每根纬线上下的经线与定义一致；每个绞口处绞经在纬线之上、地经之下', () => {
+      let rows = 0;
+      let crossings = 0;
+      for (const s of stageStarts(model, model.period + 1)) {
+        for (const progress of [0, 0.5]) {
+          const r = checkCloth(model, { ...s, progress });
+          rows += r.rows;
+          crossings += r.crossings;
+        }
       }
-      expect(frame.weftState[i]).toBe(0);
-      const row = frame.weftRow[i] as number;
-      if (rows[rows.length - 1] === row) continue;
-      rows.push(row);
-      zs.push((frame.wefts[i] as Float32Array)[5] as number);
-    }
-    expect(pending).toBe(model.shuttles.length);
-    expect(frame.weftRow[frame.weftKey.indexOf(0)]).toBe(0);
-    expect(rows.length).toBeGreaterThanOrEqual(Math.floor(model.weave.clothLength / DIM.gapTwist));
-    expect(rows[0]).toBe(-1);
-    for (let i = 0; i + 1 < rows.length; i++) {
-      const row = rows[i] as number;
-      expect(rows[i + 1]).toBe(row - 1);
-      expect((zs[i] as number) - (zs[i + 1] as number)).toBeCloseTo(gapOf(model, row), 5);
-    }
-    // 最新一梭离织口正好一个纬距，给下一根纬线留位置。
-    expect(zs[0]).toBeCloseTo(-gapOf(model, 0), 5);
+      expect(rows).toBeGreaterThan(100);
+      expect(crossings).toBeGreaterThan(50);
+    });
+
+    it('开场就有一段已织好的布，纬距与组织一致', () => {
+      const frame = computeFrame(model, { pick: 0, stage: 'shed', progress: 0 });
+      // 布里的纬线按梭号从新到旧排；每把梭子还连着一根"待投"的纱。
+      const rows: number[] = [];
+      const zs: number[] = [];
+      let pending = 0;
+      for (let i = 0; i < frame.weftCount; i++) {
+        if (frame.weftState[i] === 2) {
+          pending++;
+          continue;
+        }
+        expect(frame.weftState[i]).toBe(0);
+        const row = frame.weftRow[i] as number;
+        if (rows[rows.length - 1] === row) continue;
+        rows.push(row);
+        zs.push((frame.wefts[i] as Float32Array)[5] as number);
+      }
+      expect(pending).toBe(model.shuttles.length);
+      expect(frame.weftRow[frame.weftKey.indexOf(0)]).toBe(0);
+      expect(rows.length).toBeGreaterThanOrEqual(
+        Math.floor(model.weave.clothLength / DIM.gapTwist),
+      );
+      expect(rows[0]).toBe(-1);
+      for (let i = 0; i + 1 < rows.length; i++) {
+        const row = rows[i] as number;
+        expect(rows[i + 1]).toBe(row - 1);
+        expect((zs[i] as number) - (zs[i + 1] as number)).toBeCloseTo(gapOf(model, row), 5);
+      }
+      // 最新一梭离织口正好一个纬距，给下一根纬线留位置。
+      expect(zs[0]).toBeCloseTo(-gapOf(model, 0), 5);
+    });
   });
-});
+}

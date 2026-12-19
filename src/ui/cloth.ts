@@ -1,5 +1,5 @@
 import type { Content } from '../content/types';
-import type { MotifId, WeaveId } from '../core';
+import type { MotifId, MotifScale, WeaveId } from '../core';
 import type { SwatchColors } from '../render/swatch2d';
 import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
 import { h } from './dom';
@@ -7,7 +7,7 @@ import { load, save } from './storage';
 
 type Zoom = 'near' | 'far';
 
-/** 布样的宽（模型单位）：近看两三个绞组，远看几个花样循环。 */
+/** 布样的宽（模型单位）：近看两三个绞组，远看几个花样循环（花样放大几倍，远看就看宽几倍）。 */
 const FIELD: Record<Zoom, number> = { near: 7, far: 26 };
 /** 画布的宽高比。 */
 const ASPECT = 4 / 3;
@@ -32,6 +32,7 @@ export class ClothCard {
   private colors: SwatchColors;
   private weave: WeaveId | null = null;
   private motif: MotifId | null = null;
+  private scale: MotifScale = 1;
   private weaveName = '';
   private motifName: string | null = null;
   private visible = false;
@@ -108,12 +109,13 @@ export class ClothCard {
     new ResizeObserver(() => this.request()).observe(this.canvas);
   }
 
-  /** 换组织或花样。 */
-  show(weave: WeaveId, motif: MotifId | null): void {
+  /** 换组织、花样或花样大小。 */
+  show(weave: WeaveId, motif: MotifId | null, scale: MotifScale): void {
     this.weave = weave;
     this.motif = motif;
+    this.scale = motif ? scale : 1;
     this.weaveName = this.t.weaves[weave].name;
-    this.motifName = motif ? this.t.motifs[motif].name : null;
+    this.motifName = motif ? this.t.motifWithScale(this.t.motifs[motif].name, this.scale) : null;
     this.syncLabel();
     this.request();
   }
@@ -174,8 +176,8 @@ export class ClothCard {
       pxW = Math.round(pxW * k);
       pxH = Math.round(pxH * k);
     }
-    const width = FIELD[this.zoom];
-    const key = [this.weave, this.motif, this.zoom, this.colors, pxW, pxH].join(':');
+    const width = FIELD[this.zoom] * (this.zoom === 'far' ? this.scale : 1);
+    const key = [this.weave, this.motif, this.scale, this.zoom, this.colors, pxW, pxH].join(':');
     // 与画布上的、或正在算的最近一次相同，就不再算。
     if (this.seq === this.done ? key === this.drawn : key === this.keys.get(this.seq)) {
       if (this.seq === this.done) this.setBusy(false);
@@ -185,6 +187,7 @@ export class ClothCard {
       id: ++this.seq,
       weave: this.weave,
       motif: this.motif,
+      scale: this.scale,
       width,
       length: width / ASPECT,
       pxWidth: pxW,

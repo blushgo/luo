@@ -5,7 +5,7 @@ import { hengluo } from './hengluo';
 import { hualuo } from './hualuo';
 import { jiaohua } from './jiaohua';
 import { MOTIF_IDS } from './motifs';
-import type { MotifId } from './motifs';
+import type { MotifId, MotifScale } from './motifs';
 import { pinghua } from './pinghua';
 import { sanjing } from './sanjing';
 import { sijing } from './sijing';
@@ -15,8 +15,15 @@ export { gauze } from './gauze';
 export { hengluo } from './hengluo';
 export { hualuo, inFlower } from './hualuo';
 export { jiaohua } from './jiaohua';
-export { DEFAULT_MOTIF, MOTIF_IDS, MOTIF_WIDTH, motifCells } from './motifs';
-export type { MotifId } from './motifs';
+export {
+  DEFAULT_MOTIF,
+  MOTIF_IDS,
+  MOTIF_SCALES,
+  MOTIF_WIDTH,
+  motifCells,
+  motifGrid,
+} from './motifs';
+export type { MotifId, MotifScale } from './motifs';
 export { pinghua } from './pinghua';
 export { zhijin, zhuanghua } from './brocade';
 export { sanjing } from './sanjing';
@@ -43,18 +50,22 @@ export type WeaveId = (typeof WEAVE_IDS)[number];
 
 /**
  * 所有内置组织的生成函数。新增组织只需在这里登记一份数据。
- * 有花样可选的组织接受花样参数（见 {@link WEAVE_MOTIFS}），其余忽略它。
+ * 有花样可选的组织（见 {@link WEAVE_MOTIFS}）接受花样、放大倍数和绞经数，其余忽略它们。
+ * 绞经数默认 11（三维画面里的织机）；“织成的布”用花样的整个宽度。
  */
-export const WEAVES: Record<WeaveId, (motif?: MotifId) => WeaveDef> = {
+export const WEAVES: Record<
+  WeaveId,
+  (motif?: MotifId, scale?: MotifScale, doupCount?: number) => WeaveDef
+> = {
   gauze: () => gauze(),
   hengluo3: () => hengluo(3),
   hengluo5: () => hengluo(5),
   zhiluo: () => zhiluo(),
   sanjing: () => sanjing(),
   sijing: () => sijing(),
-  hualuo: (motif) => hualuo(11, motif),
-  pinghua: (motif) => pinghua(11, motif),
-  jiaohua: (motif) => jiaohua(11, motif),
+  hualuo: (motif, scale, doupCount = 11) => hualuo(doupCount, motif, scale),
+  pinghua: (motif, scale, doupCount = 11) => pinghua(doupCount, motif, scale),
+  jiaohua: (motif, scale, doupCount = 11) => jiaohua(doupCount, motif, scale),
   zhijin: () => zhijin(),
   zhuanghua: () => zhuanghua(),
 };

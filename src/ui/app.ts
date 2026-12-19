@@ -1,6 +1,8 @@
 import type { Content, StageFacts, WeaveGroupKey } from '../content/types';
 import {
   MOTIF_IDS,
+  MOTIF_SCALES,
+  MOTIF_WIDTH,
   STAGES,
   WEAVES,
   WEAVE_IDS,
@@ -17,7 +19,7 @@ import {
   stageSkipped,
   startOf,
 } from '../core';
-import type { Frame, LoomModel, LoomState, MotifId, Stage, WeaveId } from '../core';
+import type { Frame, LoomModel, LoomState, MotifId, MotifScale, Stage, WeaveId } from '../core';
 import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
 import { LoomScene, webglAvailable } from '../render/scene';
@@ -27,7 +29,7 @@ import { h, icon } from './dom';
 import { LabelLayer } from './labels';
 import type { Rect } from './labels';
 import { motifPreview } from './motif';
-import { formatRoute, motifOf, parseRoute } from './route';
+import { formatRoute, motifOf, parseRoute, scaleOf } from './route';
 import type { Route } from './route';
 import { load, save } from './storage';
 import { Tour } from './tour';
@@ -38,7 +40,13 @@ type Mode = 'play' | 'pause' | 'step';
 export interface LuoDebug {
   /** 暂停并跳到指定状态。 */
   seek(pick: number, stage: Stage, progress: number): void;
-  state(): LoomState & { weave: WeaveId; motif: MotifId | null; view: ViewId; mode: Mode };
+  state(): LoomState & {
+    weave: WeaveId;
+    motif: MotifId | null;
+    scale: MotifScale | null;
+    view: ViewId;
+    mode: Mode;
+  };
   /** 最近一秒内实际绘制的帧数。 */
   fps(): number;
   /** 最近若干帧里，模型计算加网格改写的平均耗时（毫秒）。 */
@@ -141,6 +149,8 @@ export class App {
   private readonly introEl = h('p', { class: 'weave-intro' });
   private readonly motifField = h('div', { class: 'field motif' });
   private readonly motifBtns = new Map<MotifId, HTMLButtonElement>();
+  private readonly scaleBtns = new Map<MotifScale, HTMLButtonElement>();
+  private readonly scaleNote = h('p', { class: 'motif__note motif__scale-note' });
   private readonly motifFig = h('div', { class: 'motif__fig' });
   private readonly motifDesc = h('p', { class: 'motif__desc' });
   private readonly motifNote = h('p', { class: 'motif__note' });
@@ -285,7 +295,7 @@ export class App {
       value: this.speed,
       onInput: () => this.setSpeed(Number(speedInput.value)),
     });
-    const segGroup = <T extends string>(
+    const segGroup = <T extends string | number>(
       label: string,
       ids: readonly T[],
       name: (id: T) => string,
@@ -342,9 +352,21 @@ export class App {
       ),
       h(
         'div',
+        { class: 'seg-row motif__scale' },
+        h('span', { class: 'seg-row__label', 'aria-hidden': 'true' }, t.motifScaleLabel),
+        segGroup(
+          t.motifScaleLabel,
+          MOTIF_SCALES,
+          (s) => t.motifScales[s],
+          this.scaleBtns,
+          (s) => this.navigate({ ...this.route, scale: s }),
+        ),
+      ),
+      h(
+        'div',
         { class: 'motif__body' },
         this.motifFig,
-        h('div', null, this.motifDesc, this.motifNote),
+        h('div', null, this.motifDesc, this.motifNote, this.scaleNote),
       ),
     );
     const controls = h(
@@ -577,6 +599,7 @@ export class App {
         ...this.state,
         weave: this.route.weave,
         motif: motifOf(this.route),
+        scale: scaleOf(this.route),
         view: this.route.view,
         mode: this.mode,
       }),
@@ -604,7 +627,8 @@ export class App {
 
   private applyRoute(route: Route, animate: boolean): void {
     const weaveChanged = route.weave !== this.route.weave;
-    const motifChanged = motifOf(route) !== motifOf(this.route);
+    const motifChanged =
+      motifOf(route) !== motifOf(this.route) || scaleOf(route) !== scaleOf(this.route);
     const viewChanged = route.view !== this.route.view;
     this.route = route;
     if (weaveChanged || motifChanged) this.setWeave(route);
@@ -615,10 +639,11 @@ export class App {
   private setWeave(route: Route): void {
     const id = route.weave;
     const motif = motifOf(route);
-    const cacheKey = motif ? `${id}.${motif}` : id;
+    const scale = scaleOf(route) ?? 1;
+    const cacheKey = motif ? `${id}.${motif}.${scale}` : id;
     let model = this.models.get(cacheKey);
     if (!model) {
-      model = buildLoom(WEAVES[id](motif ?? undefined));
+      model = buildLoom(WEAVES[id](motif ?? undefined, scale));
       this.models.set(cacheKey, model);
     }
     this.model = model;
@@ -635,8 +660,8 @@ export class App {
     this.mechEl.textContent = copy.mechanism;
     document.title = t.docTitle(copy.name);
     for (const [key, b] of this.weaveBtns) b.setAttribute('aria-pressed', String(key === id));
-    this.showMotif(id, motif, model.weave.groups.length);
-    this.cloth.show(id, motif);
+    this.showMotif(id, motif, scale, model.weave.groups.length);
+    this.cloth.show(id, motif, scale);
 
     this.scene?.setModel(model);
     this.weftSwatch.setAttribute(
@@ -670,7 +695,12 @@ export class App {
   }
 
   /** 花样选择：组织能换花样时显示按钮、小图和说明，否则整块隐藏。 */
-  private showMotif(id: WeaveId, motif: MotifId | null, doupCount: number): void {
+  private showMotif(
+    id: WeaveId,
+    motif: MotifId | null,
+    scale: MotifScale,
+    doupCount: number,
+  ): void {
     this.motifField.hidden = !motif;
     if (!motif) return;
     const options = WEAVE_MOTIFS[id] ?? [];
@@ -678,12 +708,28 @@ export class App {
       b.hidden = !options.includes(key);
       b.setAttribute('aria-pressed', String(key === motif));
     }
+    for (const [key, b] of this.scaleBtns) b.setAttribute('aria-pressed', String(key === scale));
     const copy = this.t.motifs[motif];
+    // 小图画整个花样；花样比织机宽时，框出三维画面里看得见的那几根绞经。
+    const width = MOTIF_WIDTH * scale;
+    const cells = motifCells(motif, Math.max(width, doupCount), scale);
+    const wide = width > doupCount;
+    const k0 = Math.floor((width - doupCount) / 2);
     this.motifFig.replaceChildren(
-      motifPreview(motifCells(motif, doupCount), this.t.motifPreview(copy.name)),
+      motifPreview(
+        cells,
+        this.t.motifPreview(copy.name, wide ? doupCount : null),
+        scale,
+        wide ? [k0, k0 + doupCount] : null,
+      ),
     );
     this.motifDesc.textContent = copy.desc;
     this.motifNote.textContent = this.t.motifNote[id] ?? '';
+    this.scaleNote.hidden = scale === 1;
+    this.scaleNote.textContent =
+      scale === 1
+        ? ''
+        : this.t.motifScaleNote(scale, width, cells.length * 4, Math.min(doupCount, width));
   }
 
   private partName(id: PartId): string {
@@ -891,8 +937,9 @@ export class App {
     const { t } = this;
     const motif = motifOf(this.route);
     const name = t.weaves[this.route.weave].name;
+    const motifName = motif ? t.motifWithScale(t.motifs[motif].name, scaleOf(this.route) ?? 1) : '';
     this.sceneDesc.textContent = t.viewport.describe(
-      motif ? `${name}（${t.motifs[motif].name}）` : name,
+      motif ? `${name}（${motifName}）` : name,
       this.captionEl.textContent ?? '',
       this.explainEl.textContent ?? '',
       t.views[this.route.view],

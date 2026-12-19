@@ -80,13 +80,102 @@ const GRIDS: Record<MotifId, readonly string[]> = {
   ],
 };
 
+/** 花样可以放大的倍数：一格改用 scale 根绞经 × scale 个四梭循环。1 是原大。 */
+export const MOTIF_SCALES = [1, 2, 3] as const;
+
+/** 花样的放大倍数。 */
+export type MotifScale = (typeof MOTIF_SCALES)[number];
+
+type Grid = boolean[][];
+
+/** 网格上的取值，上下左右都按循环接回去（花样在布面上是重复的）。 */
+function at(g: Grid, y: number, x: number): boolean {
+  const row = g[((y % g.length) + g.length) % g.length] as boolean[];
+  return row[((x % row.length) + row.length) % row.length] as boolean;
+}
+
+/**
+ * 放大一倍：像素画常用的 Scale2x（EPX）。每格变成 2×2，
+ * 斜边处按上下左右的邻格补角，菱形的斜边变成细一倍的台阶，不会变成一块块大方格。
+ */
+function scale2x(g: Grid): Grid {
+  const out: Grid = Array.from({ length: g.length * 2 }, () => []);
+  g.forEach((row, y) => {
+    row.forEach((e, x) => {
+      const b = at(g, y - 1, x);
+      const d = at(g, y, x - 1);
+      const f = at(g, y, x + 1);
+      const h = at(g, y + 1, x);
+      const r0 = out[2 * y] as boolean[];
+      const r1 = out[2 * y + 1] as boolean[];
+      r0.push(d === b && b !== f && d !== h ? d : e, b === f && b !== d && f !== h ? f : e);
+      r1.push(d === h && d !== b && h !== f ? d : e, h === f && d !== h && b !== f ? f : e);
+    });
+  });
+  return out;
+}
+
+/** 放大两倍：Scale3x，规则同上，每格变成 3×3。 */
+function scale3x(g: Grid): Grid {
+  const out: Grid = Array.from({ length: g.length * 3 }, () => []);
+  g.forEach((row, y) => {
+    row.forEach((e, x) => {
+      const a = at(g, y - 1, x - 1);
+      const b = at(g, y - 1, x);
+      const c = at(g, y - 1, x + 1);
+      const d = at(g, y, x - 1);
+      const f = at(g, y, x + 1);
+      const gg = at(g, y + 1, x - 1);
+      const h = at(g, y + 1, x);
+      const i = at(g, y + 1, x + 1);
+      const db = d === b && b !== f && d !== h;
+      const bf = b === f && b !== d && f !== h;
+      const dh = d === h && d !== b && h !== f;
+      const hf = h === f && d !== h && b !== f;
+      const cells = [
+        db ? d : e,
+        (db && e !== c) || (bf && e !== a) ? b : e,
+        bf ? f : e,
+        (db && e !== gg) || (dh && e !== a) ? d : e,
+        e,
+        (bf && e !== i) || (hf && e !== c) ? f : e,
+        dh ? d : e,
+        (dh && e !== i) || (hf && e !== gg) ? h : e,
+        hf ? f : e,
+      ];
+      for (let k = 0; k < 3; k++)
+        (out[3 * y + k] as boolean[]).push(...cells.slice(k * 3, k * 3 + 3));
+    });
+  });
+  return out;
+}
+
+const scaled = new Map<string, Grid>();
+
+/** 整张花样网格（未裁切）：宽 MOTIF_WIDTH × scale，高为原行数 × scale。 */
+export function motifGrid(id: MotifId, scale: MotifScale = 1): Grid {
+  const key = `${id}.${scale}`;
+  let g = scaled.get(key);
+  if (!g) {
+    const base = GRIDS[id].map((row) => Array.from(row, (ch) => ch === '#'));
+    g = scale === 1 ? base : scale === 2 ? scale2x(base) : scale3x(base);
+    scaled.set(key, g);
+  }
+  return g;
+}
+
 /**
  * 花样网格：`cells[c][k]` 为第 c 个四梭循环里第 k 根绞经是否在花部。
  * 绞经数与网格宽度不同时，网格居中放置，多出的部分裁掉，不足的补地。
+ * 放大后网格比织机宽，三维画面里就只剩中间一段；“织成的布”按整个网格宽度建模。
  */
-export function motifCells(id: MotifId, doupCount: number = MOTIF_WIDTH): boolean[][] {
-  const offset = Math.floor((MOTIF_WIDTH - doupCount) / 2);
-  return GRIDS[id].map((row) =>
-    Array.from({ length: doupCount }, (_, k) => row[k + offset] === '#'),
-  );
+export function motifCells(
+  id: MotifId,
+  doupCount: number = MOTIF_WIDTH,
+  scale: MotifScale = 1,
+): boolean[][] {
+  const grid = motifGrid(id, scale);
+  const width = MOTIF_WIDTH * scale;
+  const offset = Math.floor((width - doupCount) / 2);
+  return grid.map((row) => Array.from({ length: doupCount }, (_, k) => row[k + offset] === true));
 }

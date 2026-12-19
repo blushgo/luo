@@ -20,6 +20,7 @@ export type WeaveKey =
   | 'zhuanghua';
 /** 花罗可选的花样。 */
 export type MotifKey = 'ling' | 'bei' | 'sheng' | 'gui' | 'hui' | 'sanhua';
+export type ScaleKey = 1 | 2 | 3;
 /** 组织按钮分成几排：素织、绞纹起花、加纬显花。 */
 export type WeaveGroupKey = 'plain' | 'figured' | 'brocade';
 /** 附加纬的两种投法：通梭（织金）、挖梭（妆花）。 */
@@ -122,8 +123,15 @@ export interface Content {
   motifs: Record<MotifKey, { name: string; desc: string }>;
   /** 花样小图下的说明：一格代表什么、深浅两色各是什么组织。按能换花样的组织分别写。 */
   motifNote: Partial<Record<WeaveKey, string>>;
-  /** 花样小图的文字替代。 */
-  motifPreview: (name: string) => string;
+  /** 花样小图的文字替代。visible 为三维画面里看得见的绞经数（花样比织机宽时），否则为 null。 */
+  motifPreview: (name: string, visible: number | null) => string;
+  /** 花样大小：一格改用几根绞经 × 几个四梭循环。 */
+  motifScaleLabel: string;
+  motifScales: Record<ScaleKey, string>;
+  /** 放大后的说明；scale 为 1 时不显示。doups、picks 是一个花样循环的绞经数和梭数，visible 是三维画面里的绞经数。 */
+  motifScaleNote: (scale: ScaleKey, doups: number, picks: number, visible: number) => string;
+  /** 带上放大倍数的花样名，用在文字替代里。 */
+  motifWithScale: (name: string, scale: ScaleKey) => string;
   viewLabel: string;
   views: Record<ViewKey, string>;
   toggles: { labels: string; highlight: string };

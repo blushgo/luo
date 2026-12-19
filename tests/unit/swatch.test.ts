@@ -247,6 +247,7 @@ describe('布样：画法', () => {
       id: 7,
       weave: 'hualuo',
       motif: 'gui',
+      scale: 1,
       width: 8,
       length: 6,
       pxWidth: 80,
