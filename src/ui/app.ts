@@ -1,4 +1,4 @@
-import type { Content, StageFacts } from '../content/types';
+import type { Content, StageFacts, WeaveGroupKey } from '../content/types';
 import {
   STAGES,
   WEAVES,
@@ -56,6 +56,18 @@ declare global {
 
 const SPEED_MIN = 0.3;
 const SPEED_MAX = 3;
+
+/** 组织按钮分三排。 */
+const WEAVE_GROUPS: [WeaveGroupKey, WeaveId[]][] = [
+  ['plain', ['gauze', 'hengluo3', 'hengluo5', 'zhiluo', 'sanjing', 'sijing']],
+  ['figured', ['hualuo', 'pinghua', 'jiaohua']],
+  ['brocade', ['zhijin', 'zhuanghua']],
+];
+
+/** 第 i 种组织的数字快捷键：1–9、0 对应前十种，之后没有。 */
+function weaveShortcut(i: number): string | undefined {
+  return i >= 0 && i < 10 ? String((i + 1) % 10) : undefined;
+}
 
 /** 画布上要贴标签的部件，按"挤不下时谁优先"排序。 */
 const LABEL_ORDER: PartId[] = [
@@ -117,6 +129,8 @@ export class App {
   private readonly nextBtn: HTMLButtonElement;
   private readonly speedOut = h('output', { class: 'speed__value', for: 'speed' });
   private readonly weaveBtns = new Map<WeaveId, HTMLButtonElement>();
+  private readonly suppLegend: HTMLButtonElement;
+  private readonly weftSwatch: HTMLElement;
   private readonly viewBtns = new Map<ViewId, HTMLButtonElement>();
   private readonly introEl = h('p', { class: 'weave-intro' });
   private readonly watchEl = h('p');
@@ -169,6 +183,10 @@ export class App {
       );
       return b;
     };
+    const weftLegend = legendItem('weft', 'weft', t.legend.weft);
+    this.weftSwatch = weftLegend.firstElementChild as HTMLElement;
+    this.suppLegend = legendItem('suppWeft', 'supp', '');
+    this.suppLegend.hidden = true;
     const coarse = window.matchMedia('(pointer: coarse)').matches;
     this.canvas.setAttribute('aria-label', t.viewport.label);
     this.canvas.setAttribute('aria-describedby', 'scene-desc');
@@ -183,7 +201,8 @@ export class App {
         { class: 'legend', role: 'group', 'aria-label': t.legend.label },
         legendItem('groundWarp', 'ground', t.legend.ground),
         legendItem('doupWarp', 'doup', t.legend.doup),
-        legendItem('weft', 'weft', t.legend.weft),
+        weftLegend,
+        this.suppLegend,
       ),
       this.fsBtn,
       h(
@@ -254,13 +273,13 @@ export class App {
       value: this.speed,
       onInput: () => this.setSpeed(Number(speedInput.value)),
     });
-    const segment = <T extends string>(
+    const segGroup = <T extends string>(
       label: string,
       ids: readonly T[],
       name: (id: T) => string,
       store: Map<T, HTMLButtonElement>,
       pick: (id: T) => void,
-      shortcut?: (i: number) => string,
+      shortcut?: (i: number) => string | undefined,
     ): HTMLElement => {
       const group = h('div', { class: 'seg', role: 'group', 'aria-label': label });
       ids.forEach((id, i) => {
@@ -278,7 +297,7 @@ export class App {
         store.set(id, b);
         group.append(b);
       });
-      return h('div', { class: 'field' }, h('h2', { class: 'field__label' }, label), group);
+      return group;
     };
     this.labelsBtn = h(
       'button',
@@ -321,21 +340,38 @@ export class App {
           this.speedOut,
         ),
       ),
-      segment(
-        t.weaveLabel,
-        WEAVE_IDS,
-        (id) => t.weaves[id].name,
-        this.weaveBtns,
-        (id) => this.navigate({ weave: id, view: this.route.view }),
-        (i) => String(i + 1),
+      h(
+        'div',
+        { class: 'field' },
+        h('h2', { class: 'field__label' }, t.weaveLabel),
+        ...WEAVE_GROUPS.map(([key, ids]) =>
+          h(
+            'div',
+            { class: 'seg-row' },
+            h('span', { class: 'seg-row__label', 'aria-hidden': 'true' }, t.weaveGroups[key]),
+            segGroup(
+              t.weaveGroups[key],
+              ids,
+              (id) => t.weaves[id].name,
+              this.weaveBtns,
+              (id) => this.navigate({ weave: id, view: this.route.view }),
+              (i) => weaveShortcut(WEAVE_IDS.indexOf(ids[i] as WeaveId)),
+            ),
+          ),
+        ),
       ),
       this.introEl,
-      segment(
-        t.viewLabel,
-        VIEW_IDS,
-        (id) => t.views[id],
-        this.viewBtns,
-        (id) => this.navigate({ weave: this.route.weave, view: id }),
+      h(
+        'div',
+        { class: 'field' },
+        h('h2', { class: 'field__label' }, t.viewLabel),
+        segGroup(
+          t.viewLabel,
+          VIEW_IDS,
+          (id) => t.views[id],
+          this.viewBtns,
+          (id) => this.navigate({ weave: this.route.weave, view: id }),
+        ),
       ),
       h(
         'div',
@@ -523,11 +559,15 @@ export class App {
 
   // ———————————————————— 状态切换 ————————————————————
 
-  /** 用户操作引起的切换：写进地址栏（产生历史记录），再由 hashchange 统一生效。 */
+  /**
+   * 用户操作引起的切换：立即生效，同时写进地址栏（产生历史记录）。
+   * 随后到来的 hashchange 发现状态已一致，什么也不做；前进后退仍由 hashchange 生效。
+   * 不能等 hashchange 再生效：连按 ] 时，第二次按键会基于还没更新的状态计算。
+   */
   private navigate(route: Route): void {
+    this.applyRoute(route, true);
     const hash = formatRoute(route);
-    if (window.location.hash === hash) this.applyRoute(route, true);
-    else window.location.hash = hash;
+    if (window.location.hash !== hash) window.location.hash = hash;
   }
 
   private applyRoute(route: Route, animate: boolean): void {
@@ -561,6 +601,17 @@ export class App {
     for (const [key, b] of this.weaveBtns) b.setAttribute('aria-pressed', String(key === id));
 
     this.scene?.setModel(model);
+    this.weftSwatch.setAttribute(
+      'class',
+      `swatch swatch--${model.streams[0]?.color === 'linen' ? 'weft-linen' : 'weft'}`,
+    );
+    const supp = model.streams.find((st) => st.kind !== 'ground');
+    this.suppLegend.hidden = !supp;
+    if (supp && supp.kind !== 'ground') {
+      const swatch = this.suppLegend.firstElementChild;
+      this.suppLegend.replaceChildren(...(swatch ? [swatch] : []), t.legend.supp[supp.kind]);
+      swatch?.setAttribute('class', `swatch swatch--supp-${supp.kind}`);
+    }
     const kinds = new Set(model.shafts.map((s) => s.kind));
     const has: Record<string, boolean> = {
       reed: model.weave.beater === 'reed',
@@ -776,6 +827,7 @@ export class App {
       twoDoupHealds: model.shafts.some((s) => s.kind === 'doupB'),
       individual: model.shafts.some((s) => s.individual),
       sword: model.weave.beater === 'sword',
+      weft: info.weft,
     };
   }
 
@@ -919,8 +971,12 @@ export class App {
     } else if (e.key === 'ArrowLeft' && !field) {
       e.preventDefault();
       this.prev();
-    } else if (/^[1-7]$/.test(e.key) && !e.shiftKey) {
-      const id = WEAVE_IDS[Number(e.key) - 1];
+    } else if (/^[0-9]$/.test(e.key) && !e.shiftKey && !field) {
+      const id = WEAVE_IDS[(Number(e.key) + 9) % 10];
+      if (id) this.navigate({ weave: id, view: this.route.view });
+    } else if ((e.key === '[' || e.key === ']') && !field) {
+      const i = WEAVE_IDS.indexOf(this.route.weave) + (e.key === ']' ? 1 : -1);
+      const id = WEAVE_IDS[(i + WEAVE_IDS.length) % WEAVE_IDS.length];
       if (id) this.navigate({ weave: id, view: this.route.view });
     }
   }

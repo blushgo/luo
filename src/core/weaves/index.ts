@@ -1,7 +1,10 @@
 import type { WeaveDef } from '../types';
+import { zhijin, zhuanghua } from './brocade';
 import { gauze } from './gauze';
 import { hengluo } from './hengluo';
 import { hualuo } from './hualuo';
+import { jiaohua } from './jiaohua';
+import { pinghua } from './pinghua';
 import { sanjing } from './sanjing';
 import { sijing } from './sijing';
 import { zhiluo } from './zhiluo';
@@ -9,6 +12,9 @@ import { zhiluo } from './zhiluo';
 export { gauze } from './gauze';
 export { hengluo } from './hengluo';
 export { hualuo, inFlower } from './hualuo';
+export { jiaohua } from './jiaohua';
+export { pinghua } from './pinghua';
+export { zhijin, zhuanghua } from './brocade';
 export { sanjing } from './sanjing';
 export { sijing } from './sijing';
 export { zhiluo } from './zhiluo';
@@ -22,6 +28,10 @@ export const WEAVE_IDS = [
   'sanjing',
   'sijing',
   'hualuo',
+  'pinghua',
+  'jiaohua',
+  'zhijin',
+  'zhuanghua',
 ] as const;
 
 /** 内置组织的标识符。 */
@@ -36,4 +46,8 @@ export const WEAVES: Record<WeaveId, () => WeaveDef> = {
   sanjing: () => sanjing(),
   sijing: () => sijing(),
   hualuo: () => hualuo(),
+  pinghua: () => pinghua(),
+  jiaohua: () => jiaohua(),
+  zhijin: () => zhijin(),
+  zhuanghua: () => zhuanghua(),
 };

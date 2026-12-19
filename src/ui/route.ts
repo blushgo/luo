@@ -12,6 +12,10 @@ export const WEAVE_SLUGS: Record<WeaveId, string> = {
   sanjing: 'san',
   sijing: 'si',
   hualuo: 'hua',
+  pinghua: 'ping',
+  jiaohua: 'jiao',
+  zhijin: 'jin',
+  zhuanghua: 'zhuang',
 };
 
 export interface Route {

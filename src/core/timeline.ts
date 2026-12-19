@@ -1,5 +1,5 @@
 import { clamp01, mod } from './math';
-import { cellAt } from './pattern';
+import { cellAt, suppAt } from './pattern';
 import type { LoomModel, LoomState, PickInfo, Stage } from './types';
 
 /** 一梭的五个阶段，按先后顺序。 */
@@ -84,8 +84,10 @@ export function pickInfo(model: LoomModel, pick: number): PickInfo {
     twist: { pullA: false, releaseA: false, pullB: false, releaseB: false },
     lift: { doupA: false, doupB: false, back: false, ground: false },
     stay: false,
-    dir: mod(pick, 2) === 0 ? 1 : -1,
+    dir: model.segs[mod(pick, model.period)]?.[0]?.dir ?? 1,
+    weft: suppAt(weave, pick)?.mode ?? 'ground',
   };
+  const lift = model.lift[mod(pick, model.period)] as boolean[];
   let anyTwist = false;
   let anyStill = false;
   weave.groups.forEach((g, gi) => {
@@ -100,10 +102,12 @@ export function pickInfo(model: LoomModel, pick: number): PickInfo {
     } else if (g.wrapLeft.length + g.wrapRight.length > 0) {
       anyStill = true;
     }
-    if (!cur.dUp) info.lift.ground = true;
-    else if (cur.pos === 0) info.lift.back = true;
-    else if (cur.pos === -1) info.lift.doupA = true;
-    else info.lift.doupB = true;
+    if (g.grounds.some((id) => lift[id])) info.lift.ground = true;
+    if (lift[g.doup]) {
+      if (cur.pos === 0) info.lift.back = true;
+      else if (cur.pos === -1) info.lift.doupA = true;
+      else info.lift.doupB = true;
+    }
   });
   info.stay = anyTwist && anyStill;
   return info;

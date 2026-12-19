@@ -19,6 +19,10 @@ const NAMES: Record<WeaveId, string> = {
   sanjing: '三经绞罗',
   sijing: '四经绞素罗',
   hualuo: '花罗',
+  pinghua: '罗地平纹花',
+  jiaohua: '平纹地绞花',
+  zhijin: '织金罗',
+  zhuanghua: '妆花罗',
 };
 
 interface Shot {

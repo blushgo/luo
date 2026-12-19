@@ -87,6 +87,8 @@ export const DIM = {
   weftMargin: 0.3,
   /** 梭箱（梭子停靠处）离最外侧经线的距离。 */
   boxOffset: 1.1,
+  /** 有几把梭子时，后一把的梭箱比前一把再往外多少。 */
+  boxStep: 1.35,
   /** 纬线中心线的采样间隔。 */
   weftDx: 0.05,
 } as const;

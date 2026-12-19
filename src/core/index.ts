@@ -1,8 +1,8 @@
 export * from './types';
 export { DIM } from './dims';
 export { buildLoom } from './loom';
-export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, rowOffset } from './frame';
-export { cellAt, endRadius, rowXs, slotsOf, validateWeave } from './pattern';
+export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, maxWeftRows, rowOffset } from './frame';
+export { cellAt, endRadius, liftAt, rowXs, slotsOf, suppAt, validateWeave } from './pattern';
 export {
   STAGES,
   STAGE_SECONDS,
@@ -22,8 +22,12 @@ export {
   hengluo,
   hualuo,
   inFlower,
+  jiaohua,
+  pinghua,
   sanjing,
   sijing,
+  zhijin,
   zhiluo,
+  zhuanghua,
 } from './weaves';
 export type { WeaveId } from './weaves';

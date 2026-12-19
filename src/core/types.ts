@@ -61,6 +61,36 @@ export interface GroupDef {
   wrapRight: number[];
 }
 
+/**
+ * 纬纱的颜色（色名，不是具体色值；色值由渲染层决定）。
+ * `plain` 是地纬的默认颜色；`linen` 是加纬显花时地纬用的素色，好把附加纬衬出来；
+ * 其余用于附加纬（显花纬）。
+ */
+export type WeftColor = 'plain' | 'linen' | 'gold' | 'rose' | 'jade';
+
+/** 挖梭附加纬在一梭里的一段：只在 [x0, x1] 之间来回。 */
+export interface SuppSpan {
+  /** 这一段的左端 x。 */
+  x0: number;
+  /** 这一段的右端 x。 */
+  x1: number;
+  /** 这一段用哪种颜色的纬纱。 */
+  color: WeftColor;
+}
+
+/**
+ * 一梭附加纬（显花纬）。它不参与绞合：这一梭绞经不换边，
+ * 每根经线在它上面还是下面由 `over` 逐根指定，所以能织出任意花纹。
+ *
+ * - `through` 通梭：一把单独的梭子从布边投到布边（织金）。
+ *   `over` 为 true 的经线压在它上面；花纹以外全部为 true，附加纬就沉在布背。
+ * - `patch` 挖梭：每块花用一个小纬管，只在自己的 `spans` 里来回（妆花），
+ *   各块花因此可以用不同颜色。`spans` 以外的经线保持上一梭的位置，好像这一梭不存在。
+ */
+export type SuppPick =
+  | { mode: 'through'; color: WeftColor; over: boolean[] }
+  | { mode: 'patch'; spans: SuppSpan[]; over: boolean[] };
+
 /** 打纬工具：筘（经线从筘齿间穿过）或打纬刀（绞经要跨过地经、无法穿筘时用）。 */
 export type BeaterKind = 'reed' | 'sword';
 
@@ -90,6 +120,13 @@ export interface WeaveDef {
    * 帮人看出花纹的轮廓。
    */
   motif?: boolean[][];
+  /**
+   * 附加纬（可选），长度与 {@link picks} 相同：`supp[r]` 不为 null 表示第 r 梭投的是附加纬，
+   * 这时 `picks[r]` 只用到 pos（必须与前后两梭相同），dUp 不起作用。
+   */
+  supp?: (SuppPick | null)[];
+  /** 地纬的颜色，默认 `plain`。 */
+  weftColor?: WeftColor;
 }
 
 /**
@@ -277,6 +314,43 @@ export interface LoomModel {
   };
   /** 梭子飞行的高度。 */
   shuttleY: number;
+  /** `lift[r][e]`：第 r 梭开口时经线 e 是否被提起（压在这一梭纬线的上面）。 */
+  lift: boolean[][];
+  /** 所有纬纱，第 0 种是地纬。 */
+  streams: WeftStream[];
+  /** `segs[r]`：第 r 梭的各段纬纱。 */
+  segs: WeftSeg[][];
+  /** 一梭里最多有几段纬纱。 */
+  maxSegs: number;
+  /** 用梭子投的纬纱（地纬和通梭附加纬），每种一把梭子；值为 {@link streams} 下标。 */
+  shuttles: number[];
+  /** `prevOf[s][r]`：从第 r 梭往前数，第几梭之前最近一次投了第 s 种纬纱（≥ 1；没有为 0）。 */
+  prevOf: number[][];
+  /** `nextOf[s][r]`：从第 r 梭往后数，第几梭之后下一次投第 s 种纬纱（≥ 1；没有为 0）。 */
+  nextOf: number[][];
+}
+
+/** 一种纬纱：地纬，或某种颜色的附加纬。 */
+export interface WeftStream {
+  /** 地纬、通梭附加纬还是挖梭附加纬。 */
+  kind: 'ground' | 'through' | 'patch';
+  /** 纱的颜色。 */
+  color: WeftColor;
+}
+
+/** 一梭里的一段纬纱。地纬和通梭附加纬每梭一段，挖梭附加纬每块花一段。 */
+export interface WeftSeg {
+  /** 哪种纬纱（{@link LoomModel.streams} 下标）。 */
+  stream: number;
+  /** 占用的纬线采样点范围 [i0, i1]（{@link LoomModel.weftX} 下标，含两端）。 */
+  i0: number;
+  i1: number;
+  /** 投纬方向：1 从左到右，-1 从右到左。 */
+  dir: 1 | -1;
+  /** 同一根纱的上一段在几梭之前；0 表示这一段是新起的头，没有布边回弯。 */
+  back: number;
+  /** 回弯点（上一段的出口）在哪个纬线采样点；新起的头就是本段的入口。 */
+  turn: number;
 }
 
 /** 一条折线：xyz 依次排列。 */
@@ -303,8 +377,19 @@ export interface Frame {
    * 它的采样点都收在梭子处，表示从布边连到梭子的那段纱。
    */
   wefts: Polyline[];
-  /** `weftRow[i]`：第 i 条纬线是第几梭（用于跨帧对应同一根纬线）。 */
+  /** `weftRow[i]`：第 i 条纬线是第几梭。 */
   weftRow: number[];
+  /**
+   * `weftKey[i]`：第 i 条纬线的身份（梭号 × 段数上限 + 段号），跨帧不变，
+   * 用来对应同一段纱。"待投"的纱与它将要成为的那一段同号。
+   */
+  weftKey: number[];
+  /** `weftStream[i]`：第 i 条纬线是哪种纬纱（{@link LoomModel.streams} 下标）。 */
+  weftStream: number[];
+  /** `weftPoints[i]`：第 i 条纬线的有效点数（含开头的回弯点）。 */
+  weftPoints: number[];
+  /** `weftState[i]`：0 已织进布里，1 正在投入或打纬，2 待投（收在梭子处）。 */
+  weftState: number[];
   /**
    * 每个线环的中心线：绞综顶端 → 途中各地经下方的拐点 → 绞经，每段等分。
    * 顶点个数固定（见 {@link LoopModel.under}）。
@@ -318,8 +403,17 @@ export interface Frame {
   beaterIn: number;
   /** 松经杆当前的 z（前移 = 变小）。 */
   easerZ: number;
-  /** 梭子位姿。 */
+  /** 第一把梭子（地纬梭）的位姿，等于 `shuttles[0]`。 */
   shuttle: ShuttlePose;
+  /** 每把梭子的位姿，与 {@link LoomModel.shuttles} 一一对应。 */
+  shuttles: ShuttlePose[];
+  /**
+   * 挖梭用的小纬管：每个占 4 个数 x、y、z、大小（0 表示不显示），
+   * 与第 r 梭的各段纬纱一一对应（不是挖梭的段大小为 0）。
+   */
+  bobbins: Float32Array;
+  /** `bobbinStream[k]`：第 k 个小纬管装的纬纱。 */
+  bobbinStream: number[];
   /** 布面累计卷取的长度（用于转动卷布辊）。 */
   advance: number;
 }
@@ -334,4 +428,6 @@ export interface PickInfo {
   stay: boolean;
   /** 梭子方向：1 从左到右，-1 从右到左。 */
   dir: 1 | -1;
+  /** 这一梭投的是地纬、通梭附加纬还是挖梭附加纬。 */
+  weft: 'ground' | 'through' | 'patch';
 }

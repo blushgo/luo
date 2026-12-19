@@ -3,12 +3,15 @@ import { VIEWS, WEAVES, expectLabelsApart, open, prime, seek } from './helpers';
 import type { Stage } from './helpers';
 
 /**
- * 视觉回归：7 种组织 × 5 个视角，桌面与手机各一套基线（共 70 张）。
+ * 视觉回归：11 种组织 × 5 个视角，桌面与手机各一套基线（共 110 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
 
-/** 每种组织截图时停在哪一梭：选一梭正在绞转的。花罗取花纹中间的第三梭。 */
+/**
+ * 每种组织截图时停在哪一梭：选一梭正在绞转的。花罗、罗地平纹花、平纹地绞花取花纹中间绞转的一梭；
+ * 织金罗取花纹最宽处的一梭金线，妆花罗取同时织三块叶子的一梭彩纬。
+ */
 const PICK: Record<string, number> = {
   gauze: 0,
   hengluo3: 0,
@@ -17,6 +20,10 @@ const PICK: Record<string, number> = {
   sanjing: 0,
   sijing: 2,
   hualuo: 50,
+  pinghua: 34,
+  jiaohua: 27,
+  zhijin: 53,
+  zhuanghua: 57,
 };
 
 /** 每个视角截图时停在哪个阶段：看梭口的停在开口末尾，看布面的停在打纬途中。 */

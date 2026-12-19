@@ -30,6 +30,7 @@ const FACTS: StageFacts = {
   twoDoupHealds: false,
   individual: false,
   sword: false,
+  weft: 'ground',
 };
 
 describe('文案', () => {
@@ -62,6 +63,8 @@ describe('文案', () => {
         { ...FACTS, twoDoupHealds: true, sword: true, pullB: true },
         { ...FACTS, twoDoupHealds: true, sword: true, individual: true, stay: true },
         { ...FACTS, crossing: false, pullA: false, releaseB: false, liftBack: true },
+        { ...FACTS, crossing: false, individual: true, weft: 'through' as const },
+        { ...FACTS, crossing: false, individual: true, weft: 'patch' as const },
       ]) {
         expect(zhCN.explain[s](variant).trim().length, s).toBeGreaterThan(4);
       }
@@ -75,9 +78,12 @@ describe('文案', () => {
     }
   });
 
-  it('“关于这个模型”里写明四经绞罗资料有限，非遗信息只有约定的那一句', () => {
+  it('“关于这个模型”里写明四经绞罗资料有限、新增花样是示意，非遗信息只有约定的那一句', () => {
     const about = zhCN.about;
     expect(about.simplifications.some((s) => s.includes('四经绞罗的资料有限'))).toBe(true);
+    for (const name of ['罗地平纹花', '平纹地绞花', '织金罗', '妆花罗']) {
+      expect(about.simplifications.some((s) => s.includes(name) && s.includes('示意'))).toBe(true);
+    }
     expect(about.heritage).toContain('杭罗织造技艺为国家级');
     expect(about.heritage).toContain('2009');
     expect(about.heritage).toContain('吴罗织造技艺（四经绞罗织造技艺）为江苏省级');
@@ -97,7 +103,7 @@ describe('文案', () => {
 });
 
 describe('地址栏状态', () => {
-  it('七种组织 × 五个视角都能写出再读回', () => {
+  it('每种组织 × 每个视角都能写出再读回', () => {
     const seen = new Set<string>();
     for (const weave of WEAVE_IDS) {
       for (const view of VIEW_IDS) {

@@ -9,6 +9,10 @@ export const WEAVES = [
   { id: 'sanjing', slug: 'san', name: '三经绞罗' },
   { id: 'sijing', slug: 'si', name: '四经绞素罗' },
   { id: 'hualuo', slug: 'hua', name: '花罗' },
+  { id: 'pinghua', slug: 'ping', name: '罗地平纹花' },
+  { id: 'jiaohua', slug: 'jiao', name: '平纹地绞花' },
+  { id: 'zhijin', slug: 'jin', name: '织金罗' },
+  { id: 'zhuanghua', slug: 'zhuang', name: '妆花罗' },
 ] as const;
 
 export const VIEWS = [

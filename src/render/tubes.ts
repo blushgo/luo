@@ -10,6 +10,8 @@ export interface TubeSpec {
   color: [number, number, number];
   /** 是否加一圈螺旋暗纹（绞经用，红蓝之外的非颜色区分）。 */
   twist?: boolean;
+  /** 扁带截面（片金）：竖向半径乘以 flat[0]，横向乘以 flat[1]。不给就是圆管。 */
+  flat?: [number, number];
 }
 
 /**
@@ -28,6 +30,9 @@ export class TubeBatch {
   readonly indexRange: [number, number][] = [];
   private readonly cos: Float32Array;
   private readonly sin: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly colorAttr: BufferAttribute;
+  private colorDirty = false;
 
   /**
    * @param specs 每条线的规格
@@ -51,6 +56,7 @@ export class TubeBatch {
     this.positions = new Float32Array(nv * 3);
     this.normals = new Float32Array(nv * 3);
     const colors = new Float32Array(nv * 3);
+    this.colors = colors;
     const index = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
     let o = 0;
     specs.forEach((s, li) => {
@@ -97,7 +103,8 @@ export class TubeBatch {
     this.normAttr.setUsage(DynamicDrawUsage);
     this.geometry.setAttribute('position', this.posAttr);
     this.geometry.setAttribute('normal', this.normAttr);
-    this.geometry.setAttribute('color', new BufferAttribute(colors, 3));
+    this.colorAttr = new BufferAttribute(colors, 3);
+    this.geometry.setAttribute('color', this.colorAttr);
     this.geometry.setIndex(new BufferAttribute(index, 1));
     this.cos = new Float32Array(radial);
     this.sin = new Float32Array(radial);
@@ -118,6 +125,8 @@ export class TubeBatch {
     const { radial, positions, normals, cos, sin } = this;
     const [ux, uy, uz] = this.up;
     const r = spec.radius;
+    const fy = spec.flat?.[0] ?? 1;
+    const fz = spec.flat?.[1] ?? 1;
     let v = (this.vertexStart[line] as number) * 3;
     // 进、出两段的单位方向；零长度的段沿用上一个有效方向。
     let ix = 0;
@@ -189,12 +198,17 @@ export class TubeBatch {
       for (let j = 0; j < radial; j++) {
         const c = cos[j] as number;
         const s = sin[j] as number;
-        const ox = c * nx + s * bx;
-        const oy = c * ny + s * by;
-        const oz = c * nz + s * bz;
-        normals[v] = ox;
-        normals[v + 1] = oy;
-        normals[v + 2] = oz;
+        // 扁带：截面是椭圆，法向按椭圆的梯度方向。
+        const ox = c * fy * nx + s * fz * bx;
+        const oy = c * fy * ny + s * fz * by;
+        const oz = c * fy * nz + s * fz * bz;
+        const gx = (c / fy) * nx + (s / fz) * bx;
+        const gy = (c / fy) * ny + (s / fz) * by;
+        const gz = (c / fy) * nz + (s / fz) * bz;
+        const gl = Math.sqrt(gx * gx + gy * gy + gz * gz) || 1;
+        normals[v] = gx / gl;
+        normals[v + 1] = gy / gl;
+        normals[v + 2] = gz / gl;
         // 垂直于弯轴的分量按斜接系数拉长，沿弯轴的分量不变。
         const along = ox * ax + oy * ay + oz * az;
         const m = r * miter;
@@ -209,10 +223,38 @@ export class TubeBatch {
     }
   }
 
+  /**
+   * 改写第 line 条管的颜色（不带螺旋暗纹）。
+   * @param pointColor 可选：按中心线上的第几个点给出颜色；不给就整条用 color
+   */
+  setColor(
+    line: number,
+    color: [number, number, number],
+    pointColor?: (point: number) => [number, number, number],
+  ): void {
+    const spec = this.specs[line];
+    if (!spec) return;
+    const v0 = this.vertexStart[line] as number;
+    for (let i = 0; i < spec.points; i++) {
+      const c3 = pointColor ? pointColor(i) : color;
+      for (let j = 0; j < this.radial; j++) {
+        const c = (v0 + i * this.radial + j) * 3;
+        this.colors[c] = c3[0];
+        this.colors[c + 1] = c3[1];
+        this.colors[c + 2] = c3[2];
+      }
+    }
+    this.colorDirty = true;
+  }
+
   /** 改写完一帧后调用，把数据交给 GPU。 */
   commit(): void {
     this.posAttr.needsUpdate = true;
     this.normAttr.needsUpdate = true;
+    if (this.colorDirty) {
+      this.colorAttr.needsUpdate = true;
+      this.colorDirty = false;
+    }
   }
 
   dispose(): void {

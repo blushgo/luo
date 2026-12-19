@@ -1,6 +1,6 @@
 import { DIM } from './dims';
 import { mod } from './math';
-import type { EndDef, PickCell, WeaveDef } from './types';
+import type { EndDef, PickCell, SuppPick, WeaveDef } from './types';
 
 /** 第 row 梭（任意整数，按循环取模）第 group 组的状态。 */
 export function cellAt(weave: WeaveDef, row: number, group: number): PickCell {
@@ -8,6 +8,39 @@ export function cellAt(weave: WeaveDef, row: number, group: number): PickCell {
   const c = r?.[group];
   if (!c) throw new Error(`组织 ${weave.id} 缺少第 ${row} 梭第 ${group} 组的数据`);
   return c;
+}
+
+/** 第 row 梭（按循环取模）的附加纬；是地纬梭则为 null。 */
+export function suppAt(weave: WeaveDef, row: number): SuppPick | null {
+  return weave.supp?.[mod(row, weave.picks.length)] ?? null;
+}
+
+/** 第 row 梭第 end 根经线在布面上的 x。 */
+function endXAt(weave: WeaveDef, row: number, end: number): number {
+  const e = endOf(weave, end);
+  if (e.kind === 'ground') return e.x;
+  return slotsOf(weave, e.group)[cellAt(weave, row, e.group).pos + 1] as number;
+}
+
+/**
+ * 第 row 梭开口时，第 end 根经线是否被提起（压在这一梭纬线上面）。
+ * - 地纬梭：绞经 dUp 时提起，地经反过来；
+ * - 附加纬梭：按 `over` 逐根决定；挖梭时不在任何一段里的经线保持上一梭的位置。
+ */
+export function liftAt(weave: WeaveDef, row: number, end: number): boolean {
+  const e = endOf(weave, end);
+  for (let back = 0; back < weave.picks.length; back++) {
+    const r = row - back;
+    const sp = suppAt(weave, r);
+    if (!sp) {
+      const c = cellAt(weave, r, e.group);
+      return e.kind === 'ground' ? !c.dUp : c.dUp;
+    }
+    if (sp.mode === 'through') return sp.over[end] === true;
+    const x = endXAt(weave, r, end);
+    if (sp.spans.some((s) => x > s.x0 && x < s.x1)) return sp.over[end] === true;
+  }
+  throw new Error(`组织 ${weave.id} 没有地纬梭`);
 }
 
 /** 经线半径：绞经略粗；只织平纹的"绞经"按地经处理。 */
@@ -97,7 +130,34 @@ export function validateWeave(weave: WeaveDef): string[] {
   picks.forEach((row, r) => {
     if (row.length !== groups.length) problems.push(`第 ${r} 梭的组数不对`);
   });
+  if (weave.supp) {
+    if (weave.supp.length !== picks.length) problems.push('附加纬 supp 的长度与 picks 不一致');
+    if (weave.supp.every((sp) => sp !== null)) problems.push('至少要有一梭地纬');
+    weave.supp.forEach((sp, r) => {
+      if (!sp) return;
+      if (sp.over.length !== ends.length) problems.push(`第 ${r} 梭附加纬的 over 长度不对`);
+      if (sp.mode === 'patch') {
+        if (sp.spans.length === 0) problems.push(`第 ${r} 梭挖梭附加纬没有任何一段`);
+        sp.spans.forEach((s, k) => {
+          if (!(s.x1 > s.x0)) problems.push(`第 ${r} 梭附加纬第 ${k} 段的范围不对`);
+          const next = sp.spans[k + 1];
+          if (next && next.x0 < s.x1)
+            problems.push(`第 ${r} 梭附加纬的各段要从左到右排开、互不重叠`);
+        });
+      }
+    });
+  }
   if (problems.length) return problems;
+  // 附加纬梭不绞转：前后两梭绞经都不换边。
+  weave.supp?.forEach((sp, r) => {
+    if (!sp) return;
+    groups.forEach((_, gi) => {
+      const pos = cellAt(weave, r, gi).pos;
+      if (cellAt(weave, r - 1, gi).pos !== pos || cellAt(weave, r + 1, gi).pos !== pos) {
+        problems.push(`第 ${r} 梭是附加纬，第 ${gi} 组的绞经不能在它前后换边`);
+      }
+    });
+  });
 
   const radius = ends.map(endRadius);
   for (let r = 0; r < picks.length; r++) {

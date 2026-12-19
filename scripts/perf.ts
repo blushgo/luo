@@ -12,7 +12,19 @@ import { chromium } from '@playwright/test';
 
 const PORT = 4174;
 const BASE = `http://localhost:${PORT}/`;
-const WEAVES = ['sha', 'heng3', 'heng5', 'zhi', 'san', 'si', 'hua'] as const;
+const WEAVES = [
+  'sha',
+  'heng3',
+  'heng5',
+  'zhi',
+  'san',
+  'si',
+  'hua',
+  'ping',
+  'jiao',
+  'jin',
+  'zhuang',
+] as const;
 const SECONDS = 5;
 
 interface Profile {

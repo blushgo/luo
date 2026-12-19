@@ -3,6 +3,14 @@ export const PALETTE = {
   ground: 0x2f5d9e,
   doup: 0xd8432b,
   weft: 0xd6b556,
+  /** 各色纬纱：地纬与 weft 相同，其余是附加纬。 */
+  wefts: {
+    plain: 0xd6b556,
+    linen: 0xc9c1ad,
+    gold: 0xf7b500,
+    rose: 0xe0609c,
+    jade: 0x2f9d6a,
+  },
   loop: 0xf3ead2,
   wood: 0x7a5a3c,
   woodDark: 0x5c432c,

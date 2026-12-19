@@ -51,6 +51,29 @@ test.describe('基本流程', () => {
     await expect(caption).toHaveText('第 1 梭 · 卷取并综平');
   });
 
+  test('加纬显花：图例多出金线或彩纬，附加纬那一梭有专门的说明', async ({ page }) => {
+    await open(page, '#jin-all');
+    await page.getByRole('button', { name: '暂停' }).click();
+    const legend = page.locator('.legend');
+    await expect(legend.getByRole('button', { name: '金线' })).toBeVisible();
+    // 第 2 梭（下标 1）是金线：绞转被跳过，说明换成金线梭。
+    await seek(page, 1, 'insert', 0);
+    await expect(page.locator('.step', { hasText: '绞转' })).toHaveClass(/is-skipped/);
+    await expect(page.locator('.caption__body')).toContainText('金线梭');
+    await legend.getByRole('button', { name: '金线' }).click();
+    await expect(page.locator('.pop')).toContainText('附加纬');
+
+    await page.getByRole('button', { name: '妆花罗' }).click();
+    await expect(page).toHaveURL(/#zhuang-all$/);
+    await expect(legend.getByRole('button', { name: '彩纬' })).toBeVisible();
+    await expect(legend.getByRole('button', { name: '金线' })).toHaveCount(0);
+    await seek(page, 22, 'insert', 0.5);
+    await expect(page.locator('.caption__body')).toContainText('小纬管');
+
+    await page.getByRole('button', { name: '二经绞纱' }).click();
+    await expect(legend.getByRole('button', { name: '彩纬' })).toBeHidden();
+  });
+
   test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {
     await open(page, '#heng3-all');
     await page.getByRole('button', { name: '暂停' }).click();
@@ -78,7 +101,7 @@ test.describe('基本流程', () => {
     );
     await page.getByRole('button', { name: '俯视布面' }).click();
     await expect(page).toHaveURL(/#si-top$/);
-    await page.getByRole('button', { name: '花罗' }).click();
+    await page.getByRole('button', { name: '花罗', exact: true }).click();
     await expect(page).toHaveURL(/#hua-top$/);
     await page.goBack();
     await expect(page).toHaveURL(/#si-top$/);
@@ -108,7 +131,7 @@ test.describe('基本流程', () => {
     );
   });
 
-  test('键盘：空格播放暂停，左右键单步，数字键切组织', async ({ page }) => {
+  test('键盘：空格播放暂停，左右键单步，数字键和方括号切组织', async ({ page }) => {
     await open(page);
     expect((await state(page)).mode).toBe('play');
     await page.keyboard.press('Space');
@@ -123,6 +146,15 @@ test.describe('基本流程', () => {
     await expect(page).toHaveURL(/#si-all$/);
     await page.keyboard.press('7');
     await expect(page).toHaveURL(/#hua-all$/);
+    // 0 是第十种；[ ] 依次切换，首尾相接。
+    await page.keyboard.press('0');
+    await expect(page).toHaveURL(/#jin-all$/);
+    await page.keyboard.press(']');
+    await expect(page).toHaveURL(/#zhuang-all$/);
+    await page.keyboard.press(']');
+    await expect(page).toHaveURL(/#sha-all$/);
+    await page.keyboard.press('[');
+    await expect(page).toHaveURL(/#zhuang-all$/);
     await page.keyboard.press('Space');
     expect((await state(page)).mode).toBe('play');
     // 焦点在滑块上时，方向键归滑块，不触发单步。
@@ -363,7 +395,7 @@ test.describe('没有 WebGL 时', () => {
     expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
     await page.getByRole('button', { name: '下一步' }).click();
     await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 开口');
-    await page.getByRole('button', { name: '花罗' }).click();
+    await page.getByRole('button', { name: '花罗', exact: true }).click();
     await expect(page.getByRole('img', { name: /花罗的织机示意图/ })).toBeVisible();
   });
 

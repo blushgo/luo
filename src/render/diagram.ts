@@ -3,7 +3,7 @@
  * 只在开发与测试时用来目检模型，不属于正式界面。
  * 用画家算法按远近排序，并给每段线加一圈底色描边，这样能看出谁压着谁。
  */
-import type { EndModel, Frame, HealdWire, LoomModel } from '../core';
+import type { EndModel, Frame, HealdWire, LoomModel, WeftColor } from '../core';
 
 /** 观察方向：俯视、侧视（从 +x 一侧看）、轴测。 */
 export type WireView = 'top' | 'side' | 'iso';
@@ -30,6 +30,15 @@ const COLORS = {
   doupHeald: '#8a4fa3',
   backHeald: '#3d8f6b',
   groundHeald: '#5b7fb8',
+};
+
+/** 各色纬纱（地纬与上面的 weft 相同）。 */
+const WEFT_COLORS: Record<WeftColor, string> = {
+  plain: COLORS.weft,
+  linen: '#a59d88',
+  gold: '#e0a10f',
+  rose: '#d4508f',
+  jade: '#25875a',
 };
 
 interface Seg {
@@ -91,7 +100,8 @@ export function renderWireframe(model: LoomModel, frame: Frame, opts: WireOption
   });
   for (let i = 0; i < frame.weftCount; i++) {
     const buf = frame.wefts[i] as Float32Array;
-    addPolyline(buf, buf.length / 3, COLORS.weft, 0.08);
+    const color = model.streams[frame.weftStream[i] as number]?.color ?? 'plain';
+    addPolyline(buf, frame.weftPoints[i] as number, WEFT_COLORS[color], 0.08);
   }
   frame.loops.forEach((buf) => addPolyline(buf, buf.length / 3, COLORS.loop, 0.03));
 
@@ -134,8 +144,9 @@ export function renderWireframe(model: LoomModel, frame: Frame, opts: WireOption
     addLine([xl, -0.14, model.z.backBeam], [xr, -0.14, model.z.backBeam], COLORS.part, 0.2);
     addLine([xl, 0.4, frame.easerZ], [xr, 0.4, frame.easerZ], COLORS.part, 0.14);
     // 梭子。
-    const s = frame.shuttle;
-    addLine([s.x - 0.5, s.y, s.z], [s.x + 0.5, s.y, s.z], '#5c432c', 0.22);
+    for (const s of frame.shuttles) {
+      addLine([s.x - 0.5, s.y, s.z], [s.x + 0.5, s.y, s.z], '#5c432c', 0.22);
+    }
   }
 
   // 适配画布。

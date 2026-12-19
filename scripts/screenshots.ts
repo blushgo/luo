@@ -3,8 +3,8 @@
  *
  *   npm run build && npm run shots
  *
- * - overview-desktop.jpg / overview-mobile.jpg：把 tests/e2e/baselines 里的 70 张
- *   视觉回归基线（7 种组织 × 5 个视角）拼成两张总览图；
+ * - overview-desktop.jpg / overview-mobile.jpg：把 tests/e2e/baselines 里的 110 张
+ *   视觉回归基线（11 种组织 × 5 个视角）拼成两张总览图；
  * - page-*.png：整页截图（桌面浅色、桌面深色、手机）。
  */
 import { spawn } from 'node:child_process';

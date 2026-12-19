@@ -29,6 +29,11 @@ function hasNaN(frame: Frame, model: LoomModel): boolean {
   return scalars.some((v) => !Number.isFinite(v)) || model.ends.length !== frame.warps.length;
 }
 
+/** 第 i 条纬线的有效部分（池里的缓冲区比一段纱长，后面是上次留下的旧数据）。 */
+function weftOf(frame: Frame, i: number): Float32Array {
+  return (frame.wefts[i] as Float32Array).subarray(0, (frame.weftPoints[i] as number) * 3);
+}
+
 /** 可能靠近的经线对：原位相距不超过一个组距多一点。 */
 function nearPairs(model: LoomModel): [number, number][] {
   const pairs: [number, number][] = [];
@@ -91,14 +96,11 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
         cur.loops.forEach((w, i) => {
           maxLoop = Math.max(maxLoop, maxPointShift(w, prev.loops[i] as Float32Array));
         });
-        // 纬线按"第几梭"对应。
+        // 纬线按身份（第几梭第几段）对应。
         for (let i = 0; i < cur.weftCount; i++) {
-          const k = prev.weftRow.indexOf(cur.weftRow[i] as number);
+          const k = prev.weftKey.indexOf(cur.weftKey[i] as number);
           if (k < 0 || k >= prev.weftCount) continue;
-          maxWeft = Math.max(
-            maxWeft,
-            maxPointShift(cur.wefts[i] as Float32Array, prev.wefts[k] as Float32Array),
-          );
+          maxWeft = Math.max(maxWeft, maxPointShift(weftOf(cur, i), weftOf(prev, k)));
         }
         for (let i = 0; i < cur.wireY.length; i++) {
           maxPart = Math.max(
@@ -174,12 +176,9 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
         worst = Math.max(worst, maxPointShift(w, start.loops[k] as Float32Array));
       });
       for (let a = 0; a < end.weftCount; a++) {
-        const b = start.weftRow.indexOf(end.weftRow[a] as number);
+        const b = start.weftKey.indexOf(end.weftKey[a] as number);
         if (b < 0 || b >= start.weftCount) continue;
-        worst = Math.max(
-          worst,
-          maxPointShift(end.wefts[a] as Float32Array, start.wefts[b] as Float32Array),
-        );
+        worst = Math.max(worst, maxPointShift(weftOf(end, a), weftOf(start, b)));
       }
       for (let k = 0; k < end.wireY.length; k++) {
         worst = Math.max(worst, Math.abs((end.wireY[k] as number) - (start.wireY[k] as number)));
@@ -205,15 +204,20 @@ describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
     const frames = Math.ceil((model.period * 2 * 6.5 * FPS) / 4);
     for (let f = 0; f < frames; f++) {
       computeFrame(model, state, frame);
-      // 最后一条是"待投"的纬线（收在梭子处），不查；
-      // 正在梭口里飞的新纬也不查（它在上下两层经线之间，另有梭口高度保证）。
-      const newest = frame.weftCount - 2;
-      const depth = f % 5 === 0 ? newest + 1 : 5;
-      for (let back = 0; back < depth && newest - back >= 0; back++) {
-        const wi = newest - back;
+      // "待投"的纱（收在梭子处）不查；正在梭口里飞的新纬也不查
+      //（它在上下两层经线之间，另有梭口高度保证），打纬时才查。
+      // 平时只查织口附近最新的几梭，每 5 帧查一遍全部。
+      const check: number[] = [];
+      for (let i = 0; i < frame.weftCount; i++) {
+        const st = frame.weftState[i];
+        if (st === 1 && state.stage !== 'insert') check.unshift(i);
+        else if (st === 0) check.push(i);
+      }
+      const depth = f % 5 === 0 ? check.length : 6 * model.maxSegs;
+      for (const wi of check.slice(0, depth)) {
         const row = frame.weftRow[wi] as number;
-        if (state.stage === 'insert' && row === state.pick) continue;
-        const weft = (frame.wefts[wi] as Float32Array).subarray(3);
+        const pts = frame.weftPoints[wi] as number;
+        const weft = (frame.wefts[wi] as Float32Array).subarray(3, pts * 3);
         const zw = weft[2] as number;
         model.ends.forEach((e, ei) => {
           const warp = frame.warps[ei] as Float32Array;

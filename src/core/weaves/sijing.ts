@@ -8,18 +8,30 @@ export const NET_PITCH = 0.32;
  * 地经、绞经 1:1 相间的布局：地 绞 地 绞 …… 地。
  * 每根绞经左右各有一根邻居地经，两边都能绕：左绞综（甲）管左邻，右绞综（乙）管右邻。
  * 相邻两根绞经共用中间那根地经，所以经线无法穿筘。
+ *
+ * @param pitch 相邻两根经线的间距
+ * @param right 是否配右绞综（乙）；不配时每根绞经只绕自己左边那根地经，可以穿筘
  */
-export function netLayout(doupCount: number): { ends: EndDef[]; groups: GroupDef[] } {
+export function netLayout(
+  doupCount: number,
+  pitch: number = NET_PITCH,
+  right = true,
+): { ends: EndDef[]; groups: GroupDef[] } {
   const ends: EndDef[] = [];
   const groups: GroupDef[] = [];
-  const x0 = -doupCount * NET_PITCH;
+  const x0 = -doupCount * pitch;
   for (let k = 0; k < doupCount; k++) {
-    ends.push({ kind: 'ground', group: k, x: x0 + 2 * k * NET_PITCH });
-    ends.push({ kind: 'doup', group: k, x: x0 + (2 * k + 1) * NET_PITCH });
-    groups.push({ doup: 2 * k + 1, grounds: [2 * k], wrapLeft: [2 * k], wrapRight: [2 * k + 2] });
+    ends.push({ kind: 'ground', group: k, x: x0 + 2 * k * pitch });
+    ends.push({ kind: 'doup', group: k, x: x0 + (2 * k + 1) * pitch });
+    groups.push({
+      doup: 2 * k + 1,
+      grounds: [2 * k],
+      wrapLeft: [2 * k],
+      wrapRight: right ? [2 * k + 2] : [],
+    });
   }
   // 最右边多一根地经，给最后一根绞经当右邻；它归最后一组。
-  ends.push({ kind: 'ground', group: doupCount - 1, x: x0 + 2 * doupCount * NET_PITCH });
+  ends.push({ kind: 'ground', group: doupCount - 1, x: x0 + 2 * doupCount * pitch });
   (groups[doupCount - 1] as GroupDef).grounds.push(2 * doupCount);
   return { ends, groups };
 }

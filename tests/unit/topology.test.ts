@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DIM, cellAt, computeFrame, gapOf } from '../../src/core';
+import { mod } from '../../src/core/math';
 import type { Frame, LoomModel, LoomState } from '../../src/core';
 import { atZ, weftYAtX } from './helpers/geometry';
 import { WEAVE_IDS, loomOf, stageStarts } from './helpers/sim';
@@ -43,18 +44,25 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
   const lastWoven = state.stage === 'takeup' ? state.pick : state.pick - 1;
   for (let wi = 0; wi < frame.weftCount; wi++) {
     const row = frame.weftRow[wi] as number;
-    if (row > lastWoven) continue;
-    const weft = frame.wefts[wi] as Float32Array;
+    if (frame.weftState[wi] !== 0) continue;
+    const weft = (frame.wefts[wi] as Float32Array).subarray(
+      0,
+      (frame.weftPoints[wi] as number) * 3,
+    );
     const zw = weft[5] as number;
     if (zw < model.zStart + 0.01) continue;
     rows++;
+    const xs = [weft[3] as number, weft[weft.length - 3] as number];
+    const xLo = Math.min(...xs);
+    const xHi = Math.max(...xs);
 
-    // 每根纬线上、下的经线集合与组织定义一致。
+    // 每根纬线上、下的经线集合与组织定义一致（挖梭的一段只查它范围里的经线）。
     model.ends.forEach((e, ei) => {
       const cell = cellAt(weave, row, e.group);
       const [x, y] = atZ(frame.warps[ei] as Float32Array, zw);
+      if (x < xLo || x > xHi) return;
       const yWeft = weftYAtX(weft, x);
-      const shouldBeAbove = e.kind === 'doup' ? cell.dUp : !cell.dUp;
+      const shouldBeAbove = (model.lift[mod(row, model.period)] as boolean[])[ei] === true;
       const clearance = (y - yWeft) * (shouldBeAbove ? 1 : -1);
       expect(clearance, `第 ${row} 梭经线 ${ei}`).toBeGreaterThanOrEqual(
         e.radius + DIM.rWeft - 1e-3,
@@ -65,6 +73,8 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
     });
 
     // 这一梭与下一梭之间若有绞口：绞经在两侧纬线之上、在地经之下。
+    if (frame.weftStream[wi] !== 0 && (model.segs[mod(row, model.period)]?.length ?? 0) > 1)
+      continue;
     const zNext = rowZ(frame, row + 1);
     if (zNext === undefined || row + 1 > lastWoven) continue;
     weave.groups.forEach((g, gi) => {
@@ -90,7 +100,8 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
         expect(t).toBeGreaterThan(0.3);
         expect(t).toBeLessThan(0.7);
         // 绞口两侧，绞经都压在纬线上。
-        expect(a.dUp && b.dUp).toBe(true);
+        const lift = (r: number) => (model.lift[mod(r, model.period)] as boolean[])[g.doup];
+        expect(lift(row) && lift(row + 1)).toBe(true);
       }
     });
   }
@@ -116,20 +127,31 @@ describe.each(WEAVE_IDS)('%s：布面拓扑', (id) => {
 
   it('开场就有一段已织好的布，纬距与组织一致', () => {
     const frame = computeFrame(model, { pick: 0, stage: 'shed', progress: 0 });
-    // 最后一条是连着梭子的"待投"纬线，其余都是布里的。
-    const woven = frame.weftCount - 1;
-    expect(frame.weftRow[woven]).toBe(0);
-    expect(woven).toBeGreaterThanOrEqual(Math.floor(model.weave.clothLength / DIM.gapTwist));
-    expect(frame.weftRow[0]).toBe(-1);
-    for (let i = 0; i + 1 < woven; i++) {
+    // 布里的纬线按梭号从新到旧排；每把梭子还连着一根"待投"的纱。
+    const rows: number[] = [];
+    const zs: number[] = [];
+    let pending = 0;
+    for (let i = 0; i < frame.weftCount; i++) {
+      if (frame.weftState[i] === 2) {
+        pending++;
+        continue;
+      }
+      expect(frame.weftState[i]).toBe(0);
       const row = frame.weftRow[i] as number;
-      expect(frame.weftRow[i + 1]).toBe(row - 1);
-      const dz =
-        ((frame.wefts[i] as Float32Array)[5] as number) -
-        ((frame.wefts[i + 1] as Float32Array)[5] as number);
-      expect(dz).toBeCloseTo(gapOf(model, row), 5);
+      if (rows[rows.length - 1] === row) continue;
+      rows.push(row);
+      zs.push((frame.wefts[i] as Float32Array)[5] as number);
+    }
+    expect(pending).toBe(model.shuttles.length);
+    expect(frame.weftRow[frame.weftKey.indexOf(0)]).toBe(0);
+    expect(rows.length).toBeGreaterThanOrEqual(Math.floor(model.weave.clothLength / DIM.gapTwist));
+    expect(rows[0]).toBe(-1);
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const row = rows[i] as number;
+      expect(rows[i + 1]).toBe(row - 1);
+      expect((zs[i] as number) - (zs[i + 1] as number)).toBeCloseTo(gapOf(model, row), 5);
     }
     // 最新一梭离织口正好一个纬距，给下一根纬线留位置。
-    expect((frame.wefts[0] as Float32Array)[5]).toBeCloseTo(-gapOf(model, 0), 5);
+    expect(zs[0]).toBeCloseTo(-gapOf(model, 0), 5);
   });
 });

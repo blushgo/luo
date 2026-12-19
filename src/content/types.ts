@@ -7,7 +7,21 @@
 export type StageKey = 'twist' | 'shed' | 'insert' | 'beat' | 'takeup';
 export type ViewKey = 'all' | 'fell' | 'heald' | 'side' | 'top';
 export type WeaveKey =
-  'gauze' | 'hengluo3' | 'hengluo5' | 'zhiluo' | 'sanjing' | 'sijing' | 'hualuo';
+  | 'gauze'
+  | 'hengluo3'
+  | 'hengluo5'
+  | 'zhiluo'
+  | 'sanjing'
+  | 'sijing'
+  | 'hualuo'
+  | 'pinghua'
+  | 'jiaohua'
+  | 'zhijin'
+  | 'zhuanghua';
+/** 组织按钮分成几排：素织、绞纹起花、加纬显花。 */
+export type WeaveGroupKey = 'plain' | 'figured' | 'brocade';
+/** 附加纬的两种投法：通梭（织金）、挖梭（妆花）。 */
+export type SuppKey = 'through' | 'patch';
 export type PartKey =
   | 'roller'
   | 'fell'
@@ -23,7 +37,8 @@ export type PartKey =
   | 'shuttle'
   | 'weft'
   | 'groundWarp'
-  | 'doupWarp';
+  | 'doupWarp'
+  | 'suppWeft';
 
 /** 生成"哪片综在动、为什么"这句话所需的事实，由界面从模型里取出。 */
 export interface StageFacts {
@@ -47,6 +62,8 @@ export interface StageFacts {
   individual: boolean;
   /** 用打纬刀而不是筘。 */
   sword: boolean;
+  /** 这一梭投的是地纬，还是通梭 / 挖梭的附加纬。 */
+  weft: 'ground' | SuppKey;
 }
 
 export interface Reference {
@@ -63,7 +80,14 @@ export interface Content {
   subtitle: string;
   docTitle: (weave: string) => string;
   skipToControls: string;
-  legend: { label: string; ground: string; doup: string; weft: string };
+  legend: {
+    label: string;
+    ground: string;
+    doup: string;
+    weft: string;
+    /** 附加纬的图例名：织金罗是金线，妆花罗是彩纬。 */
+    supp: Record<SuppKey, string>;
+  };
   hint: { mouse: string; touch: string };
   viewport: {
     label: string;
@@ -89,6 +113,7 @@ export interface Content {
     speedValue: (v: number) => string;
   };
   weaveLabel: string;
+  weaveGroups: Record<WeaveGroupKey, string>;
   weaves: Record<WeaveKey, { name: string; intro: string; watch: string; mechanism: string }>;
   viewLabel: string;
   views: Record<ViewKey, string>;

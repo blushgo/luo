@@ -1,7 +1,16 @@
 import { DIM, SLIDE_FRACTION } from './dims';
 import { clamp01, lerp, mod, smooth } from './math';
 import { cellAt } from './pattern';
-import type { EndModel, Frame, HealdWire, LoomModel, LoomState, Pos, Transition } from './types';
+import type {
+  EndModel,
+  Frame,
+  HealdWire,
+  LoomModel,
+  LoomState,
+  Pos,
+  Transition,
+  WeftSeg,
+} from './types';
 
 /*
  * 每根经线的中心线是 z 的单值函数，采样点的 z 固定（只有绞经末端跟着松经杆移动），
@@ -46,21 +55,34 @@ export function gapOf(model: LoomModel, k: number): number {
 
 /** 为一台织机分配一帧所需的全部缓冲区。 */
 export function createFrame(model: LoomModel): Frame {
-  const maxWefts = Math.ceil(-model.zStart / DIM.gapPlain) + 5;
+  const maxWefts = maxWeftRows(model) * model.maxSegs + model.maxSegs + model.shuttles.length;
   const weftLen = (model.weftX.length + 1) * 3;
+  const shuttles = model.shuttles.map(() => ({ x: 0, y: 0, z: 0, dir: 1 as 1 | -1 }));
   return {
     warps: model.ends.map((e) => new Float32Array(e.stationZ.length * 3)),
     weftCount: 0,
     wefts: Array.from({ length: maxWefts }, () => new Float32Array(weftLen)),
     weftRow: new Array<number>(maxWefts).fill(0),
+    weftKey: new Array<number>(maxWefts).fill(0),
+    weftStream: new Array<number>(maxWefts).fill(0),
+    weftPoints: new Array<number>(maxWefts).fill(0),
+    weftState: new Array<number>(maxWefts).fill(0),
     loops: model.loops.map((l) => new Float32Array(((l.under.length + 1) * LOOP_SUBDIV + 1) * 3)),
     wireY: new Float32Array(model.wires.length),
     beaterZ: model.z.beaterRest,
     beaterIn: 1,
     easerZ: model.z.easerRest,
-    shuttle: { x: 0, y: 0, z: 0, dir: 1 },
+    shuttle: shuttles[0] as Frame['shuttle'],
+    shuttles,
+    bobbins: new Float32Array(model.maxSegs * 4),
+    bobbinStream: new Array<number>(model.maxSegs).fill(-1),
     advance: 0,
   };
+}
+
+/** 布面里最多同时有几梭纬线（从织口到采样起点）。 */
+export function maxWeftRows(model: LoomModel): number {
+  return Math.ceil(-model.zStart / DIM.gapPlain) + 3;
 }
 
 // —— 内部暂存，避免逐帧分配 ——
@@ -279,9 +301,10 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
       buf[i * 3 + 2] = zs[i] as number;
     }
 
+    const lifted = (model.lift[mod(n, period)] as boolean[])[ei] === true;
     if (e.kind === 'ground') {
       yLayer = DIM.dGround;
-      const lift = cellN.dUp ? 0 : ph.lift;
+      const lift = lifted ? ph.lift : 0;
       const eyeY = SIGMA * e.zEye * lift;
       frame.wireY[e.wireEye] = eyeY;
       knotsFree[0] = e.x;
@@ -325,7 +348,7 @@ export function computeFrame(model: LoomModel, state: LoomState, out?: Frame): F
         engage = smooth(t * 2 - 1);
       }
     }
-    const up = cellN.dUp ? ph.lift : 0;
+    const up = lifted ? ph.lift : 0;
     const liftBack = cur === 0 ? up : 0;
     const liftSide = cur !== 0 ? up : 0;
     const home = e.slots[1];
@@ -498,11 +521,8 @@ function computeBeaterAndWeft(
   frame: Frame,
 ): void {
   const { n, j, zj } = ph;
-  const { weftX } = model;
-  const nx = weftX.length;
   const sword = model.weave.beater === 'sword';
   const rest = sword ? DIM.zShuttle + 0.3 : model.z.beaterRest;
-  const zShuttle = model.z.shuttle;
 
   // 筘 / 打纬刀。
   let beaterZ = rest;
@@ -525,106 +545,211 @@ function computeBeaterAndWeft(
   frame.beaterZ = beaterZ;
   frame.beaterIn = beaterIn;
 
-  // 梭子：偶数梭从左到右，奇数梭从右到左。
-  const dir: 1 | -1 = mod(n, 2) === 0 ? 1 : -1;
-  const boxL = model.xMin - DIM.boxOffset;
-  const boxR = model.xMax + DIM.boxOffset;
-  const from = dir > 0 ? boxL : boxR;
-  const to = dir > 0 ? boxR : boxL;
-  let sx = from;
-  if (state.stage === 'insert') sx = lerp(from, to, smooth(p));
-  else if (state.stage === 'beat' || state.stage === 'takeup') sx = to;
+  const { weftX, period, segs, maxSegs } = model;
+  const nx = weftX.length;
+  const rn = mod(n, period);
+  const segN = segs[rn] as WeftSeg[];
+  const flying = state.stage === 'insert' || state.stage === 'beat';
+  /** 第 n 梭的纱已经离开梭子（投纬、打纬、卷取）。 */
+  const thrown = flying || state.stage === 'takeup';
   const sy = model.shuttleY;
-  frame.shuttle.x = sx;
-  frame.shuttle.y = sy;
-  frame.shuttle.z = zShuttle;
-  frame.shuttle.dir = dir;
+  const zShuttle = model.z.shuttle;
+  const zEnd = model.zStart;
+  const offJ = rowOffset(model, j);
+  /** 第 k 梭（k ≤ j）纬线所在的 z。 */
+  const rowZ = (k: number): number => zj - (offJ - rowOffset(model, k));
+  const exitX = (g: WeftSeg) => (g.dir > 0 ? weftX[g.i1] : weftX[g.i0]) as number;
+  const keyOf = (row: number, seg: number) => row * maxSegs + seg;
+
+  // 梭子：每种用梭子投的纬纱一把，每投一梭换一次方向；不投的时候停在上一梭的出口侧。
+  // 第二把起的梭箱依次往外排。
+  const lastRow: number[] = [];
+  model.shuttles.forEach((s, q) => {
+    const pose = frame.shuttles[q] as Frame['shuttle'];
+    const boxL = model.xMin - DIM.boxOffset - q * DIM.boxStep;
+    const boxR = model.xMax + DIM.boxOffset + q * DIM.boxStep;
+    const gi = segN.findIndex((g) => g.stream === s);
+    let last: number;
+    if (gi >= 0 && thrown) {
+      const g = segN[gi] as WeftSeg;
+      const from = g.dir > 0 ? boxL : boxR;
+      const to = g.dir > 0 ? boxR : boxL;
+      pose.x = state.stage === 'insert' ? lerp(from, to, smooth(p)) : to;
+      pose.dir = g.dir;
+      last = n;
+    } else {
+      last = n - ((model.prevOf[s] as number[])[rn] as number);
+      const g = (segs[mod(last, period)] as WeftSeg[]).find((h) => h.stream === s) as WeftSeg;
+      pose.x = g.dir > 0 ? boxR : boxL;
+      pose.dir = g.dir;
+    }
+    pose.y = sy;
+    pose.z = zShuttle;
+    lastRow.push(last);
+  });
 
   // 布里的纬线，从最新的一梭往卷布辊方向排。
-  const zEnd = model.zStart;
   let count = 0;
   let zk = zj;
-  for (let k = j; zk >= zEnd && count < frame.wefts.length - 2; k--) {
-    const zPrev = zk - gapOf(model, k);
-    writeWeftRow(model, frame.wefts[count] as Float32Array, k, zk, Math.max(zPrev, zEnd));
-    frame.weftRow[count] = k;
-    count++;
-    zk = zPrev;
+  const cap = frame.wefts.length - maxSegs - model.shuttles.length;
+  for (let k = j; zk >= zEnd && count + maxSegs <= cap; k--) {
+    const rk = mod(k, period);
+    const offK = rowOffset(model, k);
+    (segs[rk] as WeftSeg[]).forEach((g, gi) => {
+      const zTurn = g.back > 0 ? zk - (offK - rowOffset(model, k - g.back)) : NaN;
+      const buf = frame.wefts[count] as Float32Array;
+      writeSeg(model, buf, rk, g, zk, Math.max(zTurn, zEnd));
+      frame.weftRow[count] = k;
+      frame.weftKey[count] = keyOf(k, gi);
+      frame.weftStream[count] = g.stream;
+      frame.weftPoints[count] = g.i1 - g.i0 + 2;
+      frame.weftState[count] = 0;
+      count++;
+    });
+    zk -= gapOf(model, k);
   }
 
-  // 还没进布的纬线。梭子里的纱始终连着上一梭的梭尾，所以除了正在投入或打紧的
-  // 第 n 梭，还有一根"待投"的纬线：它的采样点全收在梭子处，只有回弯点连着布边。
-  const xExit = dir > 0 ? (weftX[nx - 1] as number) : (weftX[0] as number);
-  const xEntry = dir > 0 ? (weftX[0] as number) : (weftX[nx - 1] as number);
-  const pending = (row: number, tx: number, ty: number, tz: number): void => {
+  // 还没进布的纱：每把梭子里的纱都连着它上一梭的梭尾。
+  // 这段"待投"的纱采样点全收在梭子处，只有回弯点连着布边；它与将要投的那一段同号。
+  const pending = (q: number, tx: number, ty: number, tz: number): void => {
+    const s = model.shuttles[q] as number;
+    const last = lastRow[q] as number;
+    const row = last + ((model.nextOf[s] as number[])[mod(last, period)] as number);
+    const pose = frame.shuttles[q] as Frame['shuttle'];
     const buf = frame.wefts[count] as Float32Array;
     frame.weftRow[count] = row;
+    frame.weftKey[count] = keyOf(
+      row,
+      (segs[mod(row, period)] as WeftSeg[]).findIndex((h) => h.stream === s),
+    );
+    frame.weftStream[count] = s;
+    frame.weftPoints[count] = nx + 1;
+    frame.weftState[count] = 2;
     count++;
     buf[0] = tx;
     buf[1] = ty;
     buf[2] = tz;
     for (let i = 1; i <= nx; i++) {
-      buf[i * 3] = sx;
-      buf[i * 3 + 1] = sy;
-      buf[i * 3 + 2] = zShuttle;
+      buf[i * 3] = pose.x;
+      buf[i * 3 + 1] = pose.y;
+      buf[i * 3 + 2] = pose.z;
     }
   };
-  if (state.stage === 'insert' || state.stage === 'beat') {
-    const buf = frame.wefts[count] as Float32Array;
-    frame.weftRow[count] = n;
-    count++;
+
+  frame.bobbins.fill(0);
+  frame.bobbinStream.fill(-1);
+  const tails: [number, number, number][] = [];
+  if (flying) {
     const zw = state.stage === 'beat' ? Math.min(zShuttle, beaterZ - DIM.beaterContact) : zShuttle;
     const amp = 1 - zw / zShuttle;
     const yBase = (sy / zShuttle) * zw;
-    const wave = model.weftWave[mod(n, model.period)] as Float32Array;
-    buf[0] = xEntry;
-    buf[1] = 0;
-    buf[2] = zj;
-    for (let i = 0; i < nx; i++) {
-      const xi = dir > 0 ? i : nx - 1 - i;
-      const x = weftX[xi] as number;
-      const laid = state.stage === 'beat' || (dir > 0 ? x <= sx : x >= sx);
-      const o = (i + 1) * 3;
-      if (laid) {
-        buf[o] = x;
-        buf[o + 1] = yBase + (wave[xi] as number) * amp;
-        buf[o + 2] = zw;
+    const wave = model.weftWave[rn] as Float32Array;
+    segN.forEach((g, gi) => {
+      const buf = frame.wefts[count] as Float32Array;
+      const m = g.i1 - g.i0 + 1;
+      frame.weftRow[count] = n;
+      frame.weftKey[count] = keyOf(n, gi);
+      frame.weftStream[count] = g.stream;
+      frame.weftPoints[count] = m + 1;
+      frame.weftState[count] = 1;
+      count++;
+      const zTurn = g.back > 0 ? rowZ(n - g.back) : zj;
+      const q = model.shuttles.indexOf(g.stream);
+      // 纱头：梭子，或者挖梭的小纬管。小纬管从布边回弯处出发，一边升到梭口里一边横穿过去。
+      let tx: number;
+      let ty: number;
+      let tz: number;
+      let w = 1;
+      if (q >= 0) {
+        const pose = frame.shuttles[q] as Frame['shuttle'];
+        tx = pose.x;
+        ty = sy;
+        tz = zShuttle;
       } else {
-        buf[o] = sx;
-        buf[o + 1] = sy;
-        buf[o + 2] = zShuttle;
+        const t = state.stage === 'insert' ? smooth(p) : 1;
+        w = state.stage === 'insert' ? smooth(p / 0.35) : 1;
+        tx = lerp(weftX[g.turn] as number, exitX(g), t);
+        ty = lerp(0, sy, w);
+        tz = lerp(zTurn, zShuttle, w);
+        if (state.stage === 'insert') {
+          const b = gi * 4;
+          frame.bobbins[b] = tx;
+          frame.bobbins[b + 1] = ty;
+          frame.bobbins[b + 2] = tz;
+          frame.bobbins[b + 3] = Math.min(1, p / 0.12, (1 - p) / 0.12);
+          frame.bobbinStream[gi] = g.stream;
+        }
       }
-    }
-    // 下一梭的纱从这一梭的梭尾接出去。
-    pending(n + 1, buf[nx * 3] as number, buf[nx * 3 + 1] as number, buf[nx * 3 + 2] as number);
-  } else if (state.stage === 'takeup') {
-    pending(n + 1, xExit, 0, zj);
-  } else {
-    pending(n, xEntry, 0, zj);
+      buf[0] = weftX[g.turn] as number;
+      buf[1] = 0;
+      buf[2] = zTurn;
+      for (let t = 0; t < m; t++) {
+        const xi = g.dir > 0 ? g.i0 + t : g.i1 - t;
+        const x = weftX[xi] as number;
+        const laid = state.stage === 'beat' || (g.dir > 0 ? x <= tx : x >= tx);
+        const o = (t + 1) * 3;
+        if (laid) {
+          buf[o] = x;
+          buf[o + 1] = lerp(0, yBase + (wave[xi] as number) * amp, w);
+          buf[o + 2] = lerp(zTurn, zw, w);
+        } else {
+          buf[o] = tx;
+          buf[o + 1] = ty;
+          buf[o + 2] = tz;
+        }
+      }
+      // 新起的头没有回弯：回弯点贴着第一点，和织进布里以后一致。
+      if (g.back === 0) {
+        buf[0] = buf[3] as number;
+        buf[1] = buf[4] as number;
+        buf[2] = buf[5] as number;
+      }
+      if (q >= 0)
+        tails[q] = [buf[m * 3] as number, buf[m * 3 + 1] as number, buf[m * 3 + 2] as number];
+    });
   }
+  model.shuttles.forEach((s, q) => {
+    const tail = tails[q];
+    if (tail) {
+      pending(q, tail[0], tail[1], tail[2]);
+      return;
+    }
+    const last = lastRow[q] as number;
+    const g = (segs[mod(last, period)] as WeftSeg[]).find((h) => h.stream === s) as WeftSeg;
+    pending(q, exitX(g), 0, rowZ(last));
+  });
   frame.weftCount = count;
 }
 
-/** 写入布面里的一根纬线：第一个点是连着上一梭的布边回弯点，其后从入口侧排到出口侧。 */
-function writeWeftRow(
+/**
+ * 写入布面里的一段纬纱：第一个点是连着同一根纱上一段的布边回弯点
+ * （新起的头没有回弯，这一点与第二点重合），其后从入口侧排到出口侧。
+ */
+function writeSeg(
   model: LoomModel,
   buf: Float32Array,
-  k: number,
+  r: number,
+  g: WeftSeg,
   z: number,
-  zPrev: number,
+  zTurn: number,
 ): void {
   const { weftX } = model;
-  const nx = weftX.length;
-  const dir = mod(k, 2) === 0 ? 1 : -1;
-  const wave = model.weftWave[mod(k, model.period)] as Float32Array;
-  buf[0] = dir > 0 ? (weftX[0] as number) : (weftX[nx - 1] as number);
-  buf[1] = 0;
-  buf[2] = zPrev;
-  for (let i = 0; i < nx; i++) {
-    const xi = dir > 0 ? i : nx - 1 - i;
-    const o = (i + 1) * 3;
+  const wave = model.weftWave[r] as Float32Array;
+  const m = g.i1 - g.i0 + 1;
+  for (let t = 0; t < m; t++) {
+    const xi = g.dir > 0 ? g.i0 + t : g.i1 - t;
+    const o = (t + 1) * 3;
     buf[o] = weftX[xi] as number;
     buf[o + 1] = wave[xi] as number;
     buf[o + 2] = z;
+  }
+  if (Number.isNaN(zTurn)) {
+    buf[0] = buf[3] as number;
+    buf[1] = buf[4] as number;
+    buf[2] = z;
+  } else {
+    buf[0] = weftX[g.turn] as number;
+    buf[1] = 0;
+    buf[2] = zTurn;
   }
 }
