@@ -326,6 +326,18 @@ export const zhCN: Content = {
     watch: '看什么',
     mechanism: '机构怎么动',
   },
+  cloth: {
+    title: '织成的布',
+    lead: '把上面这套走法一梭一梭织下去，从正面看，布面大致是这样：绞经和地经绞转的地方撑开了孔，平纹的地方经纬挨得紧。',
+    zoomLabel: '远近',
+    zoom: { near: '近看', far: '远看' },
+    colorLabel: '颜色',
+    colors: { natural: '本色', coded: '分色' },
+    figure: (weave, motif, far) =>
+      `${weave}${motif ? `（${motif}）` : ''}织成后的布面示意图，${far ? '远看，能看到几个循环' : '近看，能看清一根根纱'}。经线竖向，纬线横向，深色处是孔。`,
+    loading: '正在画布样……',
+    note: '这是照动画里的几何画出的示意，不计纱线受力和变形；纱线的粗细、疏密都为了看清而放大了，不是真实罗的尺寸。本色：经纬都画成丝色，附加纬保留颜色；分色：与上面的三维画面配色相同。底下衬的是深色，透光的孔看起来是暗的。',
+  },
   parts,
   pairedDoupName: '绞综甲',
   tour: {

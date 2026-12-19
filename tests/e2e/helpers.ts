@@ -100,3 +100,32 @@ export async function expectLabelsApart(page: Page): Promise<void> {
     }
   }
 }
+
+/** 等“织成的布”画完（卡片滚进视野后才开始画）。 */
+export async function clothReady(page: Page): Promise<void> {
+  await page.locator('#cloth').scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => {
+    const card = document.querySelector('#cloth');
+    const canvas = document.querySelector<HTMLCanvasElement>('.cloth__canvas');
+    return !!card && !!canvas && !card.hasAttribute('aria-busy') && canvas.width !== 300;
+  });
+}
+
+/** 布样画布的一个简单指纹：像素和，以及不是衬底色的像素占比。 */
+export async function clothPixels(page: Page): Promise<{ sum: number; yarn: number }> {
+  return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext('2d');
+    if (!ctx) return { sum: 0, yarn: 0 };
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    let yarn = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] as number;
+      const g = d[i + 1] as number;
+      const b = d[i + 2] as number;
+      sum = (sum * 31 + r * 3 + g * 5 + b * 7) % 1_000_000_007;
+      if (!(r === 0x2a && g === 0x26 && b === 0x22)) yarn++;
+    }
+    return { sum, yarn: yarn / (d.length / 4) };
+  });
+}

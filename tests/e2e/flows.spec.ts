@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { open, prime, seek, settle, state } from './helpers';
+import { clothPixels, clothReady, open, prime, seek, settle, state } from './helpers';
 
 test.describe('基本流程', () => {
   test.beforeEach(async ({ page }) => {
@@ -395,6 +395,78 @@ test.describe('基本流程', () => {
   });
 });
 
+test.describe('织成的布', () => {
+  test('滚到卡片才画；远近、颜色可切换并记住；换组织和花样都重画', async ({ page }) => {
+    await prime(page);
+    await open(page, '#hua-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    await expect(card.getByRole('heading', { name: '织成的布' })).toBeVisible();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /花罗（菱纹）织成后的布面示意图，近看/);
+    const near = await clothPixels(page);
+    // 有纱也有孔。
+    expect(near.yarn).toBeGreaterThan(0.5);
+    expect(near.yarn).toBeLessThan(1);
+
+    const nearBtn = card.getByRole('button', { name: '近看', exact: true });
+    const farBtn = card.getByRole('button', { name: '远看', exact: true });
+    const natural = card.getByRole('button', { name: '本色', exact: true });
+    const coded = card.getByRole('button', { name: '分色', exact: true });
+    await expect(nearBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(natural).toHaveAttribute('aria-pressed', 'true');
+
+    await farBtn.click();
+    await expect(farBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(nearBtn).toHaveAttribute('aria-pressed', 'false');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /远看/);
+    const far = await clothPixels(page);
+    expect(far.sum).not.toBe(near.sum);
+
+    await coded.click();
+    await expect(coded).toHaveAttribute('aria-pressed', 'true');
+    await clothReady(page);
+    const farCoded = await clothPixels(page);
+    expect(farCoded.sum).not.toBe(far.sum);
+
+    // 换花样、换组织：说明和画面都跟着变。
+    await page.getByRole('button', { name: '龟背' }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /花罗（龟背）/);
+    const gui = await clothPixels(page);
+    expect(gui.sum).not.toBe(farCoded.sum);
+    await page.getByRole('button', { name: '织金罗' }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /^织金罗织成后/);
+    expect((await clothPixels(page)).sum).not.toBe(gui.sum);
+
+    // 刷新后记得远近和颜色。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(farBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(coded).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('连点几下只留最后一次的结果', async ({ page }) => {
+    await prime(page);
+    await open(page, '#sha-top');
+    await clothReady(page);
+    const card = page.locator('#cloth');
+    for (const name of ['远看', '近看', '远看', '分色', '本色']) {
+      await card.getByRole('button', { name, exact: true }).click();
+    }
+    await clothReady(page);
+    const quick = await clothPixels(page);
+    // 与直接打开同一状态画出来的一样。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(quick.sum);
+  });
+});
+
 test.describe('首次访问的引导', () => {
   test('三步：照着做就前进，做完记住', async ({ page, isMobile }) => {
     test.skip(isMobile, '拖动用鼠标模拟');
@@ -465,6 +537,9 @@ test.describe('没有 WebGL 时', () => {
     await expect(page.locator('.caption__title')).toHaveText('第 1 梭 · 开口');
     await page.getByRole('button', { name: '花罗', exact: true }).click();
     await expect(page.getByRole('img', { name: /花罗的织机示意图/ })).toBeVisible();
+    // 织成的布不用 WebGL，照常画。
+    await clothReady(page);
+    expect((await clothPixels(page)).yarn).toBeGreaterThan(0.5);
   });
 
   test('上下文丢失时给出提示，恢复后继续', async ({ page }) => {

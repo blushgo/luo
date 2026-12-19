@@ -36,8 +36,11 @@ test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布
   await open(page, '#hua-top');
   await expect(page.locator('.caption')).toHaveAttribute('aria-live', 'polite');
   expect(await page.locator('.seg__btn:not([aria-pressed])').count()).toBe(0);
-  const canvas = page.locator('canvas');
+  const canvas = page.locator('.viewport__canvas');
   await expect(canvas).toHaveAttribute('role', 'img');
+  // 织成的布也是一张有文字替代的图。
+  await expect(page.locator('.cloth__canvas')).toHaveAttribute('role', 'img');
+  await expect(page.locator('.cloth__canvas')).toHaveAttribute('aria-label', /花罗（菱纹）织成后/);
   const descId = await canvas.getAttribute('aria-describedby');
   const desc = page.locator(`#${descId ?? ''}`);
   await expect(desc).toContainText('花罗');

@@ -11,6 +11,7 @@ export function headingText(t: Content): string {
     t.title,
     t.cards.watch,
     t.cards.mechanism,
+    t.cloth.title,
     t.about.title,
     t.fallback.title,
     ...stages.map((s) => t.caption(1234567890, s)),

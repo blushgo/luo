@@ -828,6 +828,64 @@ button {
   gap: 12px;
 }
 
+/* —— 织成的布 —— */
+
+.cloth {
+  display: grid;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.cloth__fig {
+  position: relative;
+}
+
+.cloth__canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 6px;
+  background: #2a2622;
+}
+
+.cloth__status {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--overlay);
+  font-size: 13px;
+}
+
+.cloth__status:empty {
+  display: none;
+}
+
+.cloth__text {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.cloth__opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.cloth__note {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+@media (min-width: 760px) {
+  .cloth {
+    grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr);
+    gap: 20px;
+  }
+}
+
 /* —— 页脚 —— */
 
 .about {

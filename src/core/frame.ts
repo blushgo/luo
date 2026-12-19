@@ -120,6 +120,15 @@ function evalTransition(tr: Transition, dz: number, gap: number): void {
   ox = tr.x0 + (tr.x1 - tr.x0) * smooth((dz - s0) / (gap - 2 * s0));
 }
 
+/**
+ * 布面上一根经线从第 r 梭走到第 r+1 梭途中、距第 r 梭 dz 处的中心线位置 [x, 高度]。
+ * 与动画里布面那一段用的是同一条曲线；供布样（{@link buildSwatch}）使用。
+ */
+export function clothCenterline(tr: Transition, dz: number, gap: number): [number, number] {
+  evalTransition(tr, dz, gap);
+  return [ox, oy];
+}
+
 /** 这一帧里与具体经线无关的量。 */
 interface Phase {
   n: number;

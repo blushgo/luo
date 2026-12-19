@@ -86,6 +86,21 @@ describe('文案', () => {
     }
   });
 
+  it('“织成的布”写明是示意：不计受力变形、粗细疏密放大；图的文字替代带上组织和花样', () => {
+    const c = zhCN.cloth;
+    expect(c.note).toContain('示意');
+    expect(c.note).toContain('不计纱线受力和变形');
+    expect(c.note).toContain('不是真实罗的尺寸');
+    for (const id of WEAVE_IDS) {
+      const name = zhCN.weaves[id].name;
+      expect(c.figure(name, null, false)).toContain(name);
+      expect(c.figure(name, null, true)).not.toBe(c.figure(name, null, false));
+    }
+    expect(c.figure('花罗', '龟背', true)).toContain('龟背');
+    const all = [c.figure('花罗', '龟背', true), c.figure('纱', null, false)].join('\n');
+    for (const word of ['唯一', '最早', '真实效果']) expect(all).not.toContain(word);
+  });
+
   it('不出现无法核实的绝对化说法', () => {
     const all = strings(zhCN).join('\n');
     for (const word of ['唯一', '最早', '最古老', '最先', '第一个', '绝无仅有', '失传']) {

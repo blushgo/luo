@@ -129,6 +129,19 @@ export interface Content {
   toggles: { labels: string; highlight: string };
   theme: { toLight: string; toDark: string };
   cards: { watch: string; mechanism: string };
+  /** 织成的布：把动画里的走法铺开成一块布的示意图。 */
+  cloth: {
+    title: string;
+    lead: string;
+    zoomLabel: string;
+    zoom: { near: string; far: string };
+    colorLabel: string;
+    colors: { natural: string; coded: string };
+    /** 画布的文字替代。motif 为空表示该组织没有花样可换。 */
+    figure: (weave: string, motif: string | null, far: boolean) => string;
+    loading: string;
+    note: string;
+  };
   parts: Record<PartKey, { name: string; body: string }>;
   /** 有甲、乙两套绞综时，第一套的名字。 */
   pairedDoupName: string;

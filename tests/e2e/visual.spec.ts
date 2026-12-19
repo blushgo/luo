@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { VIEWS, WEAVES, expectLabelsApart, open, prime, seek } from './helpers';
+import { VIEWS, WEAVES, clothReady, expectLabelsApart, open, prime, seek } from './helpers';
 import type { Stage } from './helpers';
 
 /**
- * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面；
- * 桌面与手机各一套基线（共 140 张）。
+ * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面，
+ * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色）；桌面与手机各一套基线（共 174 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -85,6 +85,28 @@ for (const weave of MOTIF_WEAVES) {
         page.getByRole('img', { name: `${motif.name}花样的一个循环，深色格是花部` }),
       ).toBeVisible();
       await expect(page.locator('#viewport')).toHaveScreenshot(`${weave.id}-${motif.id}-top.png`);
+    });
+  }
+}
+
+/** “织成的布”：起花的组织再看一张远看，四经绞素罗再看一张分色。 */
+const CLOTH_FAR = new Set(['hualuo', 'pinghua', 'jiaohua', 'zhijin', 'zhuanghua']);
+
+for (const weave of WEAVES) {
+  const cases: { zoom: string; colors: string; file: string }[] = [
+    { zoom: 'near', colors: 'natural', file: `cloth-${weave.id}.png` },
+  ];
+  if (CLOTH_FAR.has(weave.id))
+    cases.push({ zoom: 'far', colors: 'natural', file: `cloth-${weave.id}-far.png` });
+  if (weave.id === 'sijing')
+    cases.push({ zoom: 'near', colors: 'coded', file: `cloth-${weave.id}-coded.png` });
+  for (const c of cases) {
+    test(`${weave.name} · 织成的布 · ${c.file}`, async ({ page }) => {
+      await prime(page, { tour: '1', clothZoom: c.zoom, clothColors: c.colors });
+      await open(page, `#${weave.slug}-top`);
+      await page.evaluate(() => document.fonts.ready);
+      await clothReady(page);
+      await expect(page.locator('#cloth')).toHaveScreenshot(c.file);
     });
   }
 }

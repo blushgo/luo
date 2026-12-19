@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'vitest';
+import { WEAVES, WEAVE_IDS, buildLoom, buildSwatch, swatchTile } from '../../src/core';
+import type { LoomModel, Swatch, WeaveId } from '../../src/core';
+import { PALETTE } from '../../src/render/palette';
+import { SILK, rasterizeSwatch, yarnColor } from '../../src/render/swatch2d';
+import { renderSwatchRequest } from '../../src/render/swatchjob';
+
+const models = new Map<WeaveId, LoomModel>();
+function model(id: WeaveId): LoomModel {
+  let m = models.get(id);
+  if (!m) {
+    m = buildLoom(WEAVES[id]());
+    models.set(id, m);
+  }
+  return m;
+}
+
+/** 横向一个循环的宽度：组距之和（直罗三组一循环，组距不等）。 */
+const TILE: Record<WeaveId, number> = {
+  gauze: 6,
+  hengluo3: 6,
+  hengluo5: 6,
+  zhiluo: 5.04,
+  sanjing: 6.3,
+  sijing: 5.12,
+  hualuo: 7.04,
+  pinghua: 7.04,
+  jiaohua: 7.92,
+  zhijin: 6.75,
+  zhuanghua: 6.75,
+};
+
+/** 布网式排列的组织右边多一根收边的地经，铺开时不重复它。 */
+const NET = new Set<WeaveId>(['sijing', 'hualuo', 'pinghua', 'jiaohua']);
+
+function points(s: Swatch, kind: string): Float32Array[] {
+  return s.yarns.filter((y) => y.kind === kind).map((y) => y.points);
+}
+
+describe('布样：横向循环', () => {
+  it.each(WEAVE_IDS)('%s 的循环宽度与保留的经线', (id) => {
+    const m = model(id);
+    const tile = swatchTile(m);
+    expect(tile.width).toBeCloseTo(TILE[id], 6);
+    expect(tile.ends.length).toBe(m.ends.length - (NET.has(id) ? 1 : 0));
+    // 保留的经线落在一个循环宽度里。
+    const xs = tile.ends.map((i) => m.ends[i]?.x ?? NaN);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(tile.width);
+  });
+});
+
+describe('布样：几何', () => {
+  const W = 14;
+  const L = 10;
+
+  it.each(WEAVE_IDS)('%s：坐标都是有限数，经纬都有，经线贯穿整块布样', (id) => {
+    const s = buildSwatch(model(id), W, L);
+    expect(s.width).toBe(W);
+    expect(s.length).toBe(L);
+    for (const y of s.yarns) {
+      expect(y.points.length % 3).toBe(0);
+      expect(y.points.length).toBeGreaterThanOrEqual(6);
+      for (const v of y.points) expect(Number.isFinite(v)).toBe(true);
+      expect(y.radius).toBeGreaterThan(0);
+    }
+    for (const kind of ['ground', 'doup', 'weft'])
+      expect(points(s, kind).length).toBeGreaterThan(0);
+    for (const p of [...points(s, 'ground'), ...points(s, 'doup')]) {
+      expect(p[2]).toBe(0);
+      expect(p[p.length - 1]).toBeGreaterThan(L);
+      // z 单调不减（经线一路往后织）。
+      for (let i = 5; i < p.length; i += 3) {
+        expect(p[i] as number).toBeGreaterThanOrEqual((p[i - 3] as number) - 1e-6);
+      }
+    }
+    // 经线覆盖整个宽度：两侧都伸出边界。
+    const xs = [...points(s, 'ground'), ...points(s, 'doup')].map((p) => p[0] as number);
+    expect(Math.min(...xs)).toBeLessThan(0.5);
+    expect(Math.max(...xs)).toBeGreaterThan(W - 0.5);
+    // 高度在合理范围内。
+    for (const y of s.yarns) {
+      for (let i = 1; i < y.points.length; i += 3) {
+        expect(Math.abs(y.points[i] as number)).toBeLessThan(0.2);
+      }
+    }
+  });
+
+  it.each(WEAVE_IDS)('%s：横向每隔一个循环宽度重复一次', (id) => {
+    const s = buildSwatch(model(id), W, L);
+    const warps = s.yarns.filter((y) => y.kind !== 'weft');
+    const byX = new Map(warps.map((y) => [Math.round((y.points[0] as number) * 1e4), y]));
+    let pairs = 0;
+    for (const a of warps) {
+      const b = byX.get(Math.round(((a.points[0] as number) + s.tile) * 1e4));
+      if (!b) continue;
+      pairs++;
+      expect(b.kind).toBe(a.kind);
+      expect(b.points.length).toBe(a.points.length);
+      for (let i = 0; i < a.points.length; i += 3) {
+        expect((b.points[i] as number) - (a.points[i] as number)).toBeCloseTo(s.tile, 4);
+        expect(b.points[i + 1]).toBeCloseTo(a.points[i + 1] as number, 5);
+        expect(b.points[i + 2]).toBeCloseTo(a.points[i + 2] as number, 5);
+      }
+    }
+    // 至少有一整个循环的经线找到了下一个循环里的对应经线。
+    expect(pairs).toBeGreaterThanOrEqual(swatchTile(model(id)).ends.length);
+  });
+
+  it.each(WEAVE_IDS)('%s：纬线横贯布样，梭序与模型一致', (id) => {
+    const m = model(id);
+    const s = buildSwatch(m, W, L);
+    for (const y of s.yarns.filter((v) => v.kind === 'weft' && v.stream !== 'patch')) {
+      const p = y.points;
+      expect(p[0]).toBeLessThanOrEqual(0);
+      expect(p[p.length - 3]).toBeGreaterThanOrEqual(W);
+      // 一段纬线在同一个 z 上。
+      for (let i = 2; i < p.length; i += 3) expect(p[i]).toBe(p[2]);
+    }
+    // 每种纱都出现，颜色与模型一致。
+    for (const st of m.streams) {
+      expect(s.yarns.some((y) => y.stream === st.kind && y.color === st.color)).toBe(true);
+    }
+  });
+
+  it('妆花罗：挖梭的彩纬只在各自的花块里', () => {
+    const m = model('zhuanghua');
+    const s = buildSwatch(m, W, L);
+    const patches = s.yarns.filter((y) => y.stream === 'patch');
+    expect(patches.length).toBeGreaterThan(0);
+    // 一个循环里的花块范围（相对循环），按颜色分。
+    const spans = new Map<string, [number, number][]>();
+    for (const segs of m.segs) {
+      for (const g of segs) {
+        const st = m.streams[g.stream];
+        if (st?.kind !== 'patch') continue;
+        const list = spans.get(st.color) ?? [];
+        list.push([m.weftX[g.i0] as number, m.weftX[g.i1] as number]);
+        spans.set(st.color, list);
+      }
+    }
+    // 布样把模型平移了“整数个循环 + 一个固定偏移”，所以每段彩纬减去某块花块左端后，
+    // 对循环宽度取余都应当是同一个偏移。
+    const mod = (v: number) => ((v % s.tile) + s.tile) % s.tile;
+    let offset: number | null = null;
+    for (const y of patches) {
+      const a = y.points[0] as number;
+      const b = y.points[y.points.length - 3] as number;
+      const candidates = (spans.get(y.color ?? '') ?? [])
+        .filter(([x0, x1]) => Math.abs(b - a - (x1 - x0)) < 1e-4)
+        .map(([x0]) => mod(a - x0));
+      expect(candidates.length, `${y.color} ${a}–${b}`).toBeGreaterThan(0);
+      if (offset === null) offset = candidates[0] as number;
+      const o = offset;
+      expect(
+        candidates.some((c) => Math.min(Math.abs(c - o), s.tile - Math.abs(c - o)) < 1e-4),
+        `${y.color} ${a}–${b}`,
+      ).toBe(true);
+    }
+  });
+
+  it('同样的输入得到同样的布样', () => {
+    const a = buildSwatch(model('hualuo'), W, L);
+    const b = buildSwatch(buildLoom(WEAVES.hualuo()), W, L);
+    expect(b.yarns.length).toBe(a.yarns.length);
+    a.yarns.forEach((y, i) =>
+      expect(Array.from(b.yarns[i]?.points ?? [])).toEqual(Array.from(y.points)),
+    );
+  });
+});
+
+describe('布样：画法', () => {
+  it('本色：经纬与地纬都是丝色，附加纬保留颜色；分色与三维画面一致', () => {
+    const s = buildSwatch(model('zhuanghua'), 8, 6);
+    for (const y of s.yarns) {
+      const natural = yarnColor(y, 'natural');
+      const coded = yarnColor(y, 'coded');
+      if (y.kind === 'weft' && y.stream !== 'ground') {
+        expect(natural).toBe(PALETTE.wefts[y.color ?? 'plain']);
+      } else {
+        expect(natural).toBe(SILK);
+      }
+      if (y.kind === 'ground') expect(coded).toBe(PALETTE.ground);
+      if (y.kind === 'doup') expect(coded).toBe(PALETTE.doup);
+      if (y.kind === 'weft') expect(coded).toBe(PALETTE.wefts[y.color ?? 'plain']);
+    }
+  });
+
+  const style = { scale: 20, thickness: 2.6, colors: 'natural' as const, backing: 0x2a2622 };
+
+  it.each(WEAVE_IDS)('%s：画出来既有纱也有孔，像素不透明', (id) => {
+    const s = buildSwatch(model(id), 8, 6);
+    const data = rasterizeSwatch(s, 160, 120, style);
+    expect(data.length).toBe(160 * 120 * 4);
+    let backing = 0;
+    let yarn = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      expect(data[i + 3]).toBe(255);
+      if (data[i] === 0x2a && data[i + 1] === 0x26 && data[i + 2] === 0x22) backing++;
+      else yarn++;
+    }
+    // 罗总有孔，纱也要占去大半。
+    expect(backing).toBeGreaterThan(0);
+    expect(yarn / (backing + yarn)).toBeGreaterThan(0.5);
+  });
+
+  it('上面的纱盖住下面的：经纬交叉处只看见最高的那根', () => {
+    // 两根纱十字交叉，一根在上（y = +0.05），一根在下（y = −0.05）。
+    const yarn = (kind: 'ground' | 'weft', pts: number[]) => ({
+      kind,
+      color: kind === 'weft' ? ('plain' as const) : null,
+      stream: kind === 'weft' ? ('ground' as const) : null,
+      radius: 0.04,
+      points: Float32Array.from(pts),
+    });
+    const swatch: Swatch = {
+      width: 2,
+      length: 2,
+      tile: 2,
+      yarns: [
+        yarn('ground', [1, 0.05, -0.5, 1, 0.05, 2.5]),
+        yarn('weft', [-0.5, -0.05, 1, 2.5, -0.05, 1]),
+      ],
+    };
+    const data = rasterizeSwatch(swatch, 40, 40, { ...style, colors: 'coded' });
+    const at = (x: number, y: number): [number, number, number] => {
+      const o = (y * 40 + x) * 4;
+      return [data[o] as number, data[o + 1] as number, data[o + 2] as number];
+    };
+    // 正中是经（蓝），蓝大于红。
+    const [r, , b] = at(20, 20);
+    expect(b).toBeGreaterThan(r);
+    // 离开交叉处的纬线是金色，红大于蓝。
+    const [r2, , b2] = at(5, 20);
+    expect(r2).toBeGreaterThan(b2);
+  });
+
+  it('取样数为 2 时尺寸不变，结果确定', () => {
+    const s = buildSwatch(model('gauze'), 6, 4.5);
+    const a = rasterizeSwatch(s, 90, 68, { ...style, samples: 2 });
+    const b = rasterizeSwatch(s, 90, 68, { ...style, samples: 2 });
+    expect(a.length).toBe(90 * 68 * 4);
+    expect(Array.from(a)).toEqual(Array.from(b));
+  });
+
+  it('后台线程的一次请求：从组织名到像素', () => {
+    const res = renderSwatchRequest({
+      id: 7,
+      weave: 'hualuo',
+      motif: 'gui',
+      width: 8,
+      length: 6,
+      pxWidth: 80,
+      pxHeight: 60,
+      style,
+    });
+    expect(res.id).toBe(7);
+    expect(res.data.length).toBe(80 * 60 * 4);
+  });
+});

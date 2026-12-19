@@ -22,6 +22,7 @@ import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
 import { LoomScene, webglAvailable } from '../render/scene';
 import type { PartId } from '../render/scene';
+import { ClothCard } from './cloth';
 import { h, icon } from './dom';
 import { LabelLayer } from './labels';
 import type { Rect } from './labels';
@@ -148,6 +149,7 @@ export class App {
   private readonly labelsBtn: HTMLButtonElement;
   private readonly highlightBtn: HTMLButtonElement;
   private readonly themeBtn: HTMLButtonElement;
+  private readonly cloth: ClothCard;
 
   constructor(
     private readonly root: HTMLElement,
@@ -440,6 +442,7 @@ export class App {
       h('h3', null, a.shortcutsTitle),
       h('p', null, a.shortcuts),
     );
+    this.cloth = new ClothCard(t);
     const page = h(
       'div',
       { class: 'page' },
@@ -481,6 +484,7 @@ export class App {
           ),
         ),
       ),
+      this.cloth.el,
       about,
     );
     this.root.replaceChildren(page);
@@ -632,6 +636,7 @@ export class App {
     document.title = t.docTitle(copy.name);
     for (const [key, b] of this.weaveBtns) b.setAttribute('aria-pressed', String(key === id));
     this.showMotif(id, motif, model.weave.groups.length);
+    this.cloth.show(id, motif);
 
     this.scene?.setModel(model);
     this.weftSwatch.setAttribute(

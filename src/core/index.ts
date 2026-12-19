@@ -2,6 +2,8 @@ export * from './types';
 export { DIM } from './dims';
 export { buildLoom } from './loom';
 export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, maxWeftRows, rowOffset } from './frame';
+export { buildSwatch, swatchTile } from './swatch';
+export type { Swatch, SwatchYarn } from './swatch';
 export { cellAt, endRadius, liftAt, rowXs, slotsOf, suppAt, validateWeave } from './pattern';
 export {
   STAGES,
