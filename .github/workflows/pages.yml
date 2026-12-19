@@ -6,6 +6,8 @@ name: Deploy to GitHub Pages
 # 跑在哪台机器上由仓库变量 RUNNER 决定（Settings → Secrets and variables →
 # Actions → Variables）：不设就用 GitHub 托管的 ubuntu-24.04；设成 self-hosted
 # 就用你自己注册的 runner（Linux、macOS、Windows 都行，需要能装 Node 22）。
+#
+# 仓库变量 PAGES 设成 off 时整个工作流跳过（例如仓库所在的账号用不了 Pages）。
 on:
   push:
   workflow_dispatch:
@@ -27,7 +29,7 @@ concurrency:
 jobs:
   build:
     name: 构建
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: vars.PAGES != 'off' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:

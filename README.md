@@ -53,6 +53,8 @@ npm run e2e:update   # 画面有意改动后，重新生成截图基线
 2. 私有仓库开 Pages 需要付费计划（GitHub Pro 或组织的 Team / Enterprise）；免费账号要先把仓库设为公开。注意：除 Enterprise Cloud 外，私有仓库发布出来的站点本身也是公开的。
 3. 账号的 Actions 要能正常运行（Settings → Billing 里没有付款问题）。
 
+仓库所在的账号用不了 Pages 时（比如免费组织里的私有仓库），把仓库变量 `PAGES` 设成 `off`，部署工作流就会整个跳过。
+
 ### 用自己的机器跑（自托管 runner）
 
 两个工作流都可以改跑在你自己注册的 runner 上。GitHub 对自托管 runner 不计 Actions 分钟数，托管机器的额度或账单出问题时可以用它顶上。
