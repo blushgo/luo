@@ -112,6 +112,18 @@ export async function clothReady(page: Page): Promise<void> {
   });
 }
 
+/** 布样画布上偏橙红的像素占比：“标出花部”时花部的纱是这个颜色，丝色和衬底都不是。 */
+export async function clothMarked(page: Page): Promise<number> {
+  return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext('2d');
+    if (!ctx) return 0;
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if ((d[i] as number) - (d[i + 2] as number) > 60) n++;
+    return n / (d.length / 4);
+  });
+}
+
 /** 布样画布的一个简单指纹：像素和，以及不是衬底色的像素占比。 */
 export async function clothPixels(page: Page): Promise<{ sum: number; yarn: number }> {
   return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {

@@ -258,10 +258,10 @@ describe('花罗', () => {
     }
   });
 
-  it('花样各不相同，网格都是 11 根宽；绞经数不同时居中裁切', () => {
+  it('花样各不相同，在 11 根绞经的织机上都裁成 11 根宽；绞经数不同时居中裁切', () => {
     const seen = new Set<string>();
     for (const motif of MOTIF_IDS) {
-      const grid = motifCells(motif);
+      const grid = motifCells(motif, MOTIF_WIDTH);
       expect(grid.every((row) => row.length === MOTIF_WIDTH)).toBe(true);
       seen.add(JSON.stringify(grid));
     }

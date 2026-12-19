@@ -11,6 +11,7 @@ import {
   isCustomMotif,
   motifCells,
   motifGrid,
+  motifWidth,
   validateWeave,
 } from '../../src/core';
 import type { Motif, MotifScale } from '../../src/core';
@@ -49,7 +50,14 @@ const EDGE_CASES: Record<string, boolean[][]> = {
 };
 
 describe('自己画的花样：编码', () => {
-  it.each(MOTIF_IDS)('内置花样 %s 写成字串再读回来不变，网格也和内置的一样', (id) => {
+  // 自己画的格子是 11 根绞经宽：只有同样宽的内置花样能原样写成字串（卷草、祥云、雷纹是 33 根）。
+  const SAME_WIDTH = MOTIF_IDS.filter((id) => motifWidth(id) === MOTIF_WIDTH);
+
+  it('和格子一样宽的内置花样是那六种几何纹样', () => {
+    expect(SAME_WIDTH).toEqual(['ling', 'bei', 'sheng', 'gui', 'hui', 'sanhua']);
+  });
+
+  it.each(SAME_WIDTH)('内置花样 %s 写成字串再读回来不变，网格也和内置的一样', (id) => {
     const grid = motifGrid(id);
     const code = encodeMotif(grid);
     expect(isCustomMotif(code)).toBe(true);

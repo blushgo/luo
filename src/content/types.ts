@@ -19,7 +19,8 @@ export type WeaveKey =
   | 'zhijin'
   | 'zhuanghua';
 /** 花罗可选的花样。 */
-export type MotifKey = 'ling' | 'bei' | 'sheng' | 'gui' | 'hui' | 'sanhua';
+export type MotifKey =
+  'ling' | 'bei' | 'sheng' | 'gui' | 'hui' | 'sanhua' | 'juancao' | 'yun' | 'lei';
 export type ScaleKey = 1 | 2 | 3;
 /** 组织按钮分成几排：素织、绞纹起花、加纬显花。 */
 export type WeaveGroupKey = 'plain' | 'figured' | 'brocade';
@@ -130,6 +131,8 @@ export interface Content {
   motifScales: Record<ScaleKey, string>;
   /** 放大后的说明；scale 为 1 时不显示。doups、picks 是一个花样循环的绞经数和梭数，visible 是三维画面里的绞经数。 */
   motifScaleNote: (scale: ScaleKey, doups: number, picks: number, visible: number) => string;
+  /** 花样原大就比三维画面里的织机宽时的说明。 */
+  motifWideNote: (doups: number, picks: number, visible: number) => string;
   /** 带上放大倍数的花样名，用在文字替代里。 */
   motifWithScale: (name: string, scale: ScaleKey) => string;
   /** 自己画花样：花样按钮里多一个“自己画”，选中后出现一张可以点、可以拖的格子。 */
@@ -173,13 +176,15 @@ export interface Content {
     zoomLabel: string;
     zoom: { near: string; far: string };
     colorLabel: string;
-    colors: { natural: string; coded: string };
+    colors: { natural: string; coded: string; figure: string };
     /** 画布的文字替代。motif 为空表示该组织没有花样可换。 */
     figure: (weave: string, motif: string | null, far: boolean) => string;
     loading: string;
     /** 画不出来时（后台线程和主线程都失败）的提示。 */
     failed: string;
     note: string;
+    /** “标出花部”的说明，只在有花样的组织下显示。 */
+    figureNote: string;
   };
   parts: Record<PartKey, { name: string; body: string }>;
   /** 有甲、乙两套绞综时，第一套的名字。 */

@@ -1,4 +1,4 @@
-import { MOTIF_SCALES, WEAVE_IDS, WEAVE_MOTIFS, isCustomMotif } from '../core';
+import { MOTIF_SCALES, WEAVE_IDS, WEAVE_MOTIFS, isCustomMotif, motifScales } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
 import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
@@ -38,16 +38,20 @@ export function motifOf(route: Route): Motif | null {
   return options.find((id) => id === m) ?? options[0] ?? null;
 }
 
-/** 这条路由实际用的放大倍数：组织不能换花样时为 null，省略时为 1。 */
+/**
+ * 这条路由实际用的放大倍数：组织不能换花样时为 null，省略时为 1。
+ * 本身就很宽的花样（卷草、祥云、雷纹）不能再放大，写了倍数也按原大算。
+ */
 export function scaleOf(route: Route): MotifScale | null {
-  if (!WEAVE_MOTIFS[route.weave]) return null;
-  return route.scale && MOTIF_SCALES.includes(route.scale) ? route.scale : 1;
+  const motif = motifOf(route);
+  if (!motif) return null;
+  return route.scale && motifScales(motif).includes(route.scale) ? route.scale : 1;
 }
 
 /**
  * 解析 hash；认不出的部分退回默认值。
  * 花样和放大倍数写在组织短名后面，用点隔开，例如 `#hua.bei-top`、`#hua.ling.2-top`；
- * 默认花样、原大都不写（放大时花样总要写出来）。自己画的花样写成 `x` 开头的一串字
+ * 默认花样、原大都不写（放大时花样总要写出来）；花样不能放大的，倍数不认。自己画的花样写成 `x` 开头的一串字
  * （见 {@link isCustomMotif}），例如 `#hua.x020070020-top`。
  */
 export function parseRoute(hash: string): Route {
@@ -62,7 +66,8 @@ export function parseRoute(hash: string): Route {
   const motif = custom ? m : options.slice(1).find((id) => id === m);
   if (motif) route.motif = motif;
   const scale = MOTIF_SCALES.find((s) => s > 1 && String(s) === z);
-  if (scale && (custom || options.some((id) => id === m))) route.scale = scale;
+  const named = custom ? m : options.find((id) => id === m);
+  if (scale && named && motifScales(named).includes(scale)) route.scale = scale;
   return route;
 }
 

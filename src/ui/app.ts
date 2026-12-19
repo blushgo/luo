@@ -17,6 +17,8 @@ import {
   isCustomMotif,
   motifCells,
   motifGrid,
+  motifScales,
+  motifWidth,
   nextStage,
   pickInfo,
   prevStage,
@@ -168,6 +170,7 @@ export class App {
   private readonly motifBtns = new Map<MotifButton, HTMLButtonElement>();
   private readonly editor: MotifEditor;
   /** 最近看过的内置花样：“自己画”第一次打开时拿它当底稿。 */
+  /** 最近看过的、和格子一样宽的内置花样：“自己画”拿它当底稿（卷草这类宽花样放不进格子）。 */
   private lastPreset: MotifId = MOTIF_IDS[0];
   private readonly scaleBtns = new Map<MotifScale, HTMLButtonElement>();
   private readonly scaleNote = h('p', { class: 'motif__note motif__scale-note' });
@@ -741,18 +744,22 @@ export class App {
     this.motifField.hidden = !motif;
     if (!motif) return;
     const custom = isCustomMotif(motif);
-    if (!custom) this.lastPreset = motif;
+    if (!custom && motifWidth(motif) === MOTIF_WIDTH) this.lastPreset = motif;
     const options = WEAVE_MOTIFS[id] ?? [];
     for (const [key, b] of this.motifBtns) {
       b.hidden = key !== 'custom' && !options.includes(key);
       b.setAttribute('aria-pressed', String(key === 'custom' ? custom : key === motif));
     }
-    for (const [key, b] of this.scaleBtns) b.setAttribute('aria-pressed', String(key === scale));
+    const scales = motifScales(motif);
+    for (const [key, b] of this.scaleBtns) {
+      b.setAttribute('aria-pressed', String(key === scale));
+      b.disabled = !scales.includes(key);
+    }
     this.editor.el.hidden = !custom;
     if (custom) this.editor.set(decodeMotif(motif) ?? [], this.t.motifs[this.lastPreset].name);
     const copy = motifCopy(this.t, motif);
     // 小图画整个花样；花样比织机宽时，框出三维画面里看得见的那几根绞经。
-    const width = MOTIF_WIDTH * scale;
+    const width = motifWidth(motif, scale);
     const cells = motifCells(motif, Math.max(width, doupCount), scale);
     const wide = width > doupCount;
     const k0 = Math.floor((width - doupCount) / 2);
@@ -760,17 +767,19 @@ export class App {
       motifPreview(
         cells,
         this.t.motifPreview(copy.name, wide ? doupCount : null),
-        scale,
+        Math.max(1, width / MOTIF_WIDTH),
         wide ? [k0, k0 + doupCount] : null,
       ),
     );
     this.motifDesc.textContent = copy.desc;
     this.motifNote.textContent = this.t.motifNote[id] ?? '';
-    this.scaleNote.hidden = scale === 1;
-    this.scaleNote.textContent =
-      scale === 1
-        ? ''
-        : this.t.motifScaleNote(scale, width, cells.length * 4, Math.min(doupCount, width));
+    const picks = cells.length * 4;
+    this.scaleNote.hidden = !wide;
+    this.scaleNote.textContent = !wide
+      ? ''
+      : scale === 1
+        ? this.t.motifWideNote(width, picks, doupCount)
+        : this.t.motifScaleNote(scale, width, picks, doupCount);
   }
 
   private partName(id: PartId): string {

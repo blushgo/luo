@@ -3,9 +3,9 @@ import { VIEWS, WEAVES, clothReady, expectLabelsApart, open, prime, seek } from 
 import type { Stage } from './helpers';
 
 /**
- * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面，
- * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），和放大花样的三张；
- * 桌面与手机各一套基线（共 186 张）。
+ * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 8 种花样的俯视布面，
+ * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），放大花样的三张、自己画的三张、
+ * 宽花样（卷草、祥云、雷纹）的五张；桌面与手机各一套基线（共 214 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -72,6 +72,9 @@ const MOTIFS = [
   { id: 'gui', name: '龟背' },
   { id: 'hui', name: '回纹' },
   { id: 'sanhua', name: '散花' },
+  { id: 'juancao', name: '卷草' },
+  { id: 'yun', name: '祥云' },
+  { id: 'lei', name: '雷纹' },
 ] as const;
 
 for (const weave of MOTIF_WEAVES) {
@@ -129,6 +132,34 @@ for (const [slug, id, file] of [
 ] as const) {
   test(`${id} · 放大花样 · 织成的布 · ${file}`, async ({ page }) => {
     await prime(page, { tour: '1', clothZoom: 'far', clothColors: 'natural' });
+    await open(page, `#${slug}-top`);
+    await page.evaluate(() => document.fonts.ready);
+    await clothReady(page);
+    await expect(page.locator('#cloth')).toHaveScreenshot(file);
+  });
+}
+
+/**
+ * 卷草、祥云、雷纹（33 根绞经宽）：花样那一栏（小图框出看得见的一段，倍数选不了），
+ * 一张本色远看，三张标出花部的远看（三种组织各配一种纹样）。
+ */
+test('罗地平纹花 · 祥云 · 花样一栏', async ({ page }) => {
+  await prime(page);
+  await open(page, '#ping.yun-top');
+  await page.evaluate(() => document.fonts.ready);
+  const field = page.locator('.motif');
+  await field.scrollIntoViewIfNeeded();
+  await expect(field).toHaveScreenshot('motif-wide.png');
+});
+
+for (const [slug, colors, file] of [
+  ['jiao.yun', 'natural', 'cloth-jiaohua-yun-far.png'],
+  ['ping.yun', 'figure', 'cloth-pinghua-yun-far-figure.png'],
+  ['hua.juancao', 'figure', 'cloth-hualuo-juancao-far-figure.png'],
+  ['jiao.lei', 'figure', 'cloth-jiaohua-lei-far-figure.png'],
+] as const) {
+  test(`宽花样 · 织成的布 · ${file}`, async ({ page }) => {
+    await prime(page, { tour: '1', clothZoom: 'far', clothColors: colors });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);
     await clothReady(page);

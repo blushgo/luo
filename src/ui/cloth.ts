@@ -1,4 +1,5 @@
 import type { Content } from '../content/types';
+import { MOTIF_WIDTH, motifWidth } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
 import type { SwatchColors } from '../render/swatch2d';
 import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
@@ -8,7 +9,10 @@ import { load, save } from './storage';
 
 type Zoom = 'near' | 'far';
 
-/** 布样的宽（模型单位）：近看两三个绞组，远看几个花样循环（花样放大几倍，远看就看宽几倍）。 */
+/**
+ * 布样的宽（模型单位）：近看两三个绞组，远看几个花样循环。
+ * 花样宽几倍，远看就看宽几倍，但最多两倍：再宽，一根纱在屏幕上只剩几个像素，花地就分不清了。
+ */
 const FIELD: Record<Zoom, number> = { near: 7, far: 26 };
 /** 画布的宽高比。 */
 const ASPECT = 4 / 3;
@@ -27,6 +31,7 @@ export class ClothCard {
   readonly el: HTMLElement;
   private readonly canvas = h('canvas', { class: 'cloth__canvas', role: 'img' });
   private readonly status = h('p', { class: 'cloth__status', role: 'status' });
+  private readonly figureNote = h('p', { class: 'cloth__note' });
   private readonly zoomBtns = new Map<Zoom, HTMLButtonElement>();
   private readonly colorBtns = new Map<SwatchColors, HTMLButtonElement>();
   private zoom: Zoom;
@@ -49,8 +54,10 @@ export class ClothCard {
 
   constructor(private readonly t: Content) {
     const c = t.cloth;
+    this.figureNote.textContent = c.figureNote;
     this.zoom = load('clothZoom') === 'far' ? 'far' : 'near';
-    this.colors = load('clothColors') === 'coded' ? 'coded' : 'natural';
+    const stored = load('clothColors');
+    this.colors = stored === 'coded' || stored === 'figure' ? stored : 'natural';
     const group = <T extends string>(
       label: string,
       ids: readonly T[],
@@ -92,13 +99,14 @@ export class ClothCard {
           ),
           group(
             c.colorLabel,
-            ['natural', 'coded'] as const,
+            ['natural', 'coded', 'figure'] as const,
             (id) => c.colors[id],
             this.colorBtns,
             (id) => this.setColors(id),
           ),
         ),
         h('p', { class: 'cloth__note' }, c.note),
+        this.figureNote,
       ),
     );
     this.syncButtons();
@@ -121,6 +129,7 @@ export class ClothCard {
     this.motifName = motif
       ? this.t.motifWithScale(motifCopy(this.t, motif).name, this.scale)
       : null;
+    this.syncButtons();
     this.syncLabel();
     this.request();
   }
@@ -140,9 +149,20 @@ export class ClothCard {
     this.request();
   }
 
+  /** 实际用的配色：选了“标出花部”而这种组织没有花样时，按本色画（选择仍然记着）。 */
+  private shownColors(): SwatchColors {
+    return this.colors === 'figure' && !this.motif ? 'natural' : this.colors;
+  }
+
   private syncButtons(): void {
     for (const [k, b] of this.zoomBtns) b.setAttribute('aria-pressed', String(k === this.zoom));
-    for (const [k, b] of this.colorBtns) b.setAttribute('aria-pressed', String(k === this.colors));
+    const shown = this.shownColors();
+    for (const [k, b] of this.colorBtns) {
+      b.setAttribute('aria-pressed', String(k === shown));
+      // “标出花部”只对有花样的组织有意义。
+      if (k === 'figure') b.hidden = !this.motif;
+    }
+    this.figureNote.hidden = !this.motif;
   }
 
   private syncLabel(): void {
@@ -181,8 +201,11 @@ export class ClothCard {
       pxW = Math.round(pxW * k);
       pxH = Math.round(pxH * k);
     }
-    const width = FIELD[this.zoom] * (this.zoom === 'far' ? this.scale : 1);
-    const key = [this.weave, this.motif, this.scale, this.zoom, this.colors, pxW, pxH].join(':');
+    // 花样（含放大）的宽度是 11 根绞经的几倍：放大过的、本身就宽的，远看都要看得更宽（至多两倍）。
+    const span = this.motif ? motifWidth(this.motif, this.scale) / MOTIF_WIDTH : 1;
+    const width = FIELD[this.zoom] * (this.zoom === 'far' ? Math.min(span, 2) : 1);
+    const colors = this.shownColors();
+    const key = [this.weave, this.motif, this.scale, this.zoom, colors, pxW, pxH].join(':');
     // 与画布上的、或正在算的最近一次相同，就不再算。
     if (this.seq === this.done ? key === this.drawn : key === this.keys.get(this.seq)) {
       if (this.seq === this.done) this.setBusy(false);
@@ -200,7 +223,7 @@ export class ClothCard {
       style: {
         scale: pxW / width,
         thickness: THICKNESS,
-        colors: this.colors,
+        colors,
         backing: BACKING,
         // 每个模型单位像素少（远看、普通屏）时多取样，纱的边缘才不起锯齿。
         samples: pxW / width < 60 ? 2 : 1,

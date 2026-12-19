@@ -19,6 +19,7 @@ export {
   CUSTOM_MAX_ROWS,
   DEFAULT_MOTIF,
   MOTIF_IDS,
+  MOTIF_MAX_WIDTH,
   MOTIF_SCALES,
   MOTIF_WIDTH,
   decodeMotif,
@@ -26,6 +27,9 @@ export {
   isCustomMotif,
   motifCells,
   motifGrid,
+  motifScales,
+  motifWidth,
+  motifWraps,
 } from './motifs';
 export type { CustomMotif, Motif, MotifId, MotifScale } from './motifs';
 export { pinghua } from './pinghua';

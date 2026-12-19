@@ -1,3 +1,4 @@
+import { inFigure } from '../core';
 import type { Swatch, SwatchYarn } from '../core';
 import { PALETTE } from './palette';
 
@@ -10,14 +11,17 @@ import { PALETTE } from './palette';
  * 纱越低越暗一些，孔眼里露出衬底。
  */
 
-export type SwatchColors = 'natural' | 'coded';
+export type SwatchColors = 'natural' | 'coded' | 'figure';
 
 export interface SwatchStyle {
   /** 每个模型单位多少像素。 */
   scale: number;
   /** 纱线粗细相对模型的倍数（高度同比例放大，几何关系不变）。 */
   thickness: number;
-  /** 本色（经纬同为丝色，只有附加纬保留颜色）或标色（与三维画面一致）。 */
+  /**
+   * 本色（经纬同为丝色，只有附加纬保留颜色）、标色（与三维画面一致），
+   * 或标出花部（本色之上，把落在花部的纱换一种颜色；组织没有花地之分时与本色相同）。
+   */
   colors: SwatchColors;
   /** 衬底颜色（0xRRGGBB）：孔眼里露出来的就是它。 */
   backing: number;
@@ -37,6 +41,9 @@ function ribbon(y: SwatchYarn): [number, number] {
 
 /** 本色：真实的罗经纬多是同一种丝，这里统一画成丝色。 */
 export const SILK = 0xebe2c8;
+
+/** 标出花部时，花部的纱用的颜色：与三维画面里花部衬底同一色调，深一些。 */
+export const FIGURE = 0xe2875f;
 
 /** 一根纱的本色。 */
 export function yarnColor(y: SwatchYarn, colors: SwatchColors): number {
@@ -200,6 +207,16 @@ export function rasterizeSwatch(
 
   // 上色，再按取样数合并。
   const colors = swatch.yarns.map((y) => yarnColor(y, style.colors));
+  // 标出花部：逐个取样点查它落在花部还是地部（孔眼里的衬底不变色）。
+  let mark: Uint8Array | null = null;
+  if (style.colors === 'figure' && swatch.figure) {
+    mark = new Uint8Array(W * Hh);
+    for (let py = 0; py < Hh; py++) {
+      for (let px = 0; px < W; px++) {
+        if (inFigure(swatch.figure, (px + 0.5) / scale, (py + 0.5) / scale)) mark[py * W + px] = 1;
+      }
+    }
+  }
   const br = (style.backing >> 16) & 0xff;
   const bg = (style.backing >> 8) & 0xff;
   const bb = style.backing & 0xff;
@@ -220,7 +237,7 @@ export function rasterizeSwatch(
             b += bb;
             continue;
           }
-          const c = colors[yi] as number;
+          const c = mark?.[k] === 1 ? FIGURE : (colors[yi] as number);
           const d = diffuse[k] as number;
           const s = (spec[k] as number) * 255;
           r += ((c >> 16) & 0xff) * d + s;

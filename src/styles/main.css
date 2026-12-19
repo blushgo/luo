@@ -894,9 +894,14 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.btn:disabled {
+.btn:disabled,
+.seg__btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.seg__btn:disabled:hover {
+  border-color: var(--line);
 }
 
 .motif__body > div:last-child {

@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { WEAVES, WEAVE_IDS, buildLoom, buildSwatch, swatchTile } from '../../src/core';
+import {
+  WEAVES,
+  WEAVE_IDS,
+  buildLoom,
+  buildSwatch,
+  encodeMotif,
+  inFigure,
+  rowOffset,
+  swatchTile,
+} from '../../src/core';
 import type { LoomModel, Swatch, WeaveId } from '../../src/core';
 import { PALETTE } from '../../src/render/palette';
-import { SILK, rasterizeSwatch, yarnColor } from '../../src/render/swatch2d';
+import { FIGURE, SILK, rasterizeSwatch, yarnColor } from '../../src/render/swatch2d';
 import { renderSwatchRequest } from '../../src/render/swatchjob';
 
 const models = new Map<WeaveId, LoomModel>();
@@ -220,6 +229,7 @@ describe('布样：画法', () => {
         yarn('ground', [1, 0.05, -0.5, 1, 0.05, 2.5]),
         yarn('weft', [-0.5, -0.05, 1, 2.5, -0.05, 1]),
       ],
+      figure: null,
     };
     const data = rasterizeSwatch(swatch, 40, 40, { ...style, colors: 'coded' });
     const at = (x: number, y: number): [number, number, number] => {
@@ -256,5 +266,95 @@ describe('布样：画法', () => {
     });
     expect(res.id).toBe(7);
     expect(res.data.length).toBe(80 * 60 * 4);
+  });
+});
+
+describe('布样：标出花部', () => {
+  const style = { scale: 20, thickness: 2.6, colors: 'natural' as const, backing: 0x2a2622 };
+  // 左右、上下都不对称的花样：哪个方向弄反了都查得出来。
+  const grid = ['##.........', '...........', '.....###...'].map((r) =>
+    [...r].map((ch) => ch === '#'),
+  );
+  const code = encodeMotif(grid);
+
+  it('没有花地之分的组织没有花部；有花样的组织给出分格', () => {
+    for (const id of WEAVE_IDS) {
+      const s = buildSwatch(model(id), 8, 6);
+      expect(s.figure === null, id).toBe(model(id).weave.motif === undefined);
+    }
+  });
+
+  it.each(['hualuo', 'pinghua', 'jiaohua'] as const)(
+    '%s：每根绞经、每一梭所在的位置，查到的就是花样里那一格；横向、纵向都循环',
+    (id) => {
+      const m = buildLoom(WEAVES[id](code, 1, 11));
+      const tile = swatchTile(m).width;
+      const s = buildSwatch(m, tile * 2.5, rowOffset(m, m.period * 2 + 3));
+      const f = s.figure;
+      expect(f).not.toBeNull();
+      if (!f) return;
+      expect(f.pitch).toBeCloseTo(tile / 11, 9);
+      // 每根绞经在布样里的 x：绞转时它左右摆，取整根纱的平均位置；按从左到右排。
+      const doupX = s.yarns
+        .filter((y) => y.kind === 'doup')
+        .map(
+          (y) =>
+            y.points.reduce((sum, v, i) => (i % 3 === 0 ? sum + v : sum), 0) /
+            (y.points.length / 3),
+        )
+        .filter((x) => x >= 0 && x <= s.width)
+        .sort((a, b) => a - b);
+      expect(doupX.length).toBeGreaterThanOrEqual(22);
+      // 花罗、罗地平纹花的花纹区就是画的那几行，方向没有反。
+      if (id !== 'jiaohua') expect(m.weave.motif?.filter((_, r) => r % 4 === 0)).toEqual(grid);
+      for (let r = 0; r < m.period * 2; r++) {
+        const z = rowOffset(m, r);
+        doupX.forEach((x, n) => {
+          // 以组织自己的花纹区为准（平纹地绞花的花样从另一行起头）。
+          const want = m.weave.motif?.[r % m.period]?.[n % 11] === true;
+          expect(inFigure(f, x, z), `第 ${r} 梭第 ${n} 根`).toBe(want);
+        });
+      }
+    },
+  );
+
+  it('只给花部的纱换颜色：花部偏橙红，地部和孔眼与本色一模一样', () => {
+    const m = buildLoom(WEAVES.pinghua(code, 1, 11));
+    const s = buildSwatch(m, swatchTile(m).width, rowOffset(m, m.period));
+    const f = s.figure;
+    if (!f) throw new Error('应当有花部');
+    const [w, h] = [220, Math.round((220 * s.length) / s.width)];
+    const st = { ...style, scale: w / s.width };
+    const plain = rasterizeSwatch(s, w, h, { ...st, colors: 'natural' });
+    const marked = rasterizeSwatch(s, w, h, { ...st, colors: 'figure' });
+    let changed = 0;
+    for (let py = 0; py < h; py++) {
+      for (let px = 0; px < w; px++) {
+        const o = (py * w + px) * 4;
+        const same = [0, 1, 2].every((i) => plain[o + i] === marked[o + i]);
+        const backing = [0, 1, 2].every(
+          (i) => plain[o + i] === ((style.backing >> (16 - 8 * i)) & 0xff),
+        );
+        if (inFigure(f, (px + 0.5) / st.scale, (py + 0.5) / st.scale) && !backing) {
+          // 花部的纱：红比蓝多得多（丝色的红蓝相近）。
+          expect(same).toBe(false);
+          expect((marked[o] as number) - (marked[o + 2] as number)).toBeGreaterThan(
+            (plain[o] as number) - (plain[o + 2] as number),
+          );
+          changed++;
+        } else {
+          expect(same).toBe(true);
+        }
+      }
+    }
+    expect(changed).toBeGreaterThan(w * h * 0.03);
+    expect(FIGURE).not.toBe(SILK);
+  });
+
+  it('没有花样的组织选了“标出花部”，画出来和本色相同', () => {
+    const s = buildSwatch(model('sijing'), 6, 4.5);
+    const a = rasterizeSwatch(s, 90, 68, { ...style, colors: 'natural' });
+    const b = rasterizeSwatch(s, 90, 68, { ...style, colors: 'figure' });
+    expect(Array.from(b)).toEqual(Array.from(a));
   });
 });

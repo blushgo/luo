@@ -16,6 +16,39 @@ export interface Swatch {
   /** 横向一个循环的宽度。 */
   tile: number;
   yarns: SwatchYarn[];
+  /** 花部在布样上的位置；组织没有花地之分时为 null。 */
+  figure: SwatchFigure | null;
+}
+
+/**
+ * 花部在布样上占哪些地方：横向按绞组分格，纵向按梭分格，一格一格查花样。
+ * 只用来在布样上把花部标出来，不影响纱线的走法。
+ */
+export interface SwatchFigure {
+  /** 第 0 个绞组那一格的左缘（x）。 */
+  left: number;
+  /** 一个绞组占的宽度。 */
+  pitch: number;
+  /** 各梭那一格的下缘（z），依次递增：第 k 梭占 (rowEnds[k − 1], rowEnds[k]]。 */
+  rowEnds: Float32Array;
+  /** cells[r][g]：纵向一个循环里第 r 梭、横向一个循环里第 g 个绞组是否花部。 */
+  cells: boolean[][];
+}
+
+/** 布样上的点 (x, z) 是否落在花部。 */
+export function inFigure(f: SwatchFigure, x: number, z: number): boolean {
+  const { rowEnds, cells } = f;
+  // 二分找第一个下缘不小于 z 的梭。
+  let lo = 0;
+  let hi = rowEnds.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((rowEnds[mid] as number) < z) lo = mid + 1;
+    else hi = mid;
+  }
+  const row = cells[mod(lo, cells.length)];
+  if (!row) return false;
+  return row[mod(Math.floor((x - f.left) / f.pitch), row.length)] === true;
 }
 
 /** 布样里的一根纱（或一段纬纱）。 */
@@ -143,7 +176,27 @@ export function buildSwatch(model: LoomModel, width: number, length: number): Sw
       }
     }
   }
-  return { width, length, tile: tile.width, yarns };
+  return { width, length, tile: tile.width, yarns, figure: figureOf(model, tile.width, -x0, rows) };
+}
+
+/** 花部的分格：绞组等距时，一格的中心是这个绞组几根经线的正中；各梭的分界取相邻两梭的中点。 */
+function figureOf(
+  model: LoomModel,
+  tileWidth: number,
+  shift: number,
+  rows: number[],
+): SwatchFigure | null {
+  const { motif, groups } = model.weave;
+  const first = groups[0];
+  if (!motif || !first) return null;
+  const xs = [first.doup, ...first.grounds].map((i) => model.ends[i]?.x ?? 0);
+  const center = xs.reduce((s, x) => s + x, 0) / xs.length;
+  const pitch = tileWidth / groups.length;
+  const rowEnds = Float32Array.from(rows, (z, k) => {
+    const next = rows[k + 1];
+    return next === undefined ? z + gapOf(model, k + 1) / 2 : (z + next) / 2;
+  });
+  return { left: center + shift - pitch / 2, pitch, rowEnds, cells: motif };
 }
 
 /** 一个循环里经线占的宽度（最左到最右，含绞经的左右位）。 */

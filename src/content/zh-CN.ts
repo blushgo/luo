@@ -302,6 +302,12 @@ export const zhCN: Content = {
       desc: '方框里套方框，像一个“回”字。这个花样比画面长，播放时会从布面上依次走过。',
     },
     sanhua: { name: '散花', desc: '十字形的小花错开排列，一排两朵、一排一朵。' },
+    juancao: { name: '卷草', desc: '一根茎左右摆着往前长，每个弯里卷出一个叶芽，左右交替。' },
+    yun: {
+      name: '祥云',
+      desc: '一个大卷作云头，旁边带一个小卷，底下拖一条云尾；两朵错开排列。',
+    },
+    lei: { name: '雷纹', desc: '方折的回旋线，像一个个方形的螺旋，成排错开排列。' },
   },
   motifNote: {
     hualuo:
@@ -317,6 +323,8 @@ export const zhCN: Content = {
   motifScales: { 1: '原大', 2: '2 倍', 3: '3 倍' },
   motifScaleNote: (scale, doups, picks, visible) =>
     `放大 ${scale} 倍：一格改用 ${scale} 根绞经、${scale} 个四梭循环，一个花样要 ${doups} 根绞经、${picks} 梭。花样比三维画面里的织机宽，画面里只看得见中间 ${visible} 根绞经那一段；整个花样见下面的“织成的布”。放大时斜边按格子重新顺过，仍是示意。`,
+  motifWideNote: (doups, picks, visible) =>
+    `要画出卷曲的线条，格子得多：这个花样一个循环要 ${doups} 根绞经、${picks} 梭，比三维画面里的织机宽，画面里只看得见中间 ${visible} 根绞经那一段；整个花样见下面的“织成的布”，线条细，选“远看”和“标出花部”看得清楚些。它已经这么宽，不再放大。`,
   motifWithScale: (name, scale) => (scale === 1 ? name : `${name}，放大 ${scale} 倍`),
   motifCustom: {
     button: '自己画',
@@ -357,11 +365,13 @@ export const zhCN: Content = {
     zoomLabel: '远近',
     zoom: { near: '近看', far: '远看' },
     colorLabel: '颜色',
-    colors: { natural: '本色', coded: '分色' },
+    colors: { natural: '本色', coded: '分色', figure: '标出花部' },
     figure: (weave, motif, far) =>
       `${weave}${motif ? `（${motif}）` : ''}织成后的布面示意图，${far ? '远看，能看到几个循环' : '近看，能看清一根根纱'}。经线竖向，纬线横向，深色处是孔。`,
     loading: '正在画布样……',
     failed: '布样没画出来。换一种组织试试，或者刷新页面。',
+    figureNote:
+      '标出花部：在本色上把花部的纱换一种颜色。花样细、远看分不清时用它；真实的布上没有这层颜色。',
     note: '这是照动画里的几何画出的示意，不计纱线受力和变形；纱线的粗细、疏密都为了看清而放大了，不是真实罗的尺寸。本色：经纬都画成丝色，附加纬保留颜色；分色：与上面的三维画面配色相同。底下衬的是深色，透光的孔看起来是暗的。',
   },
   parts,

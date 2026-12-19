@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clothPixels, clothReady, open, prime, seek, settle, state } from './helpers';
+import { clothMarked, clothPixels, clothReady, open, prime, seek, settle, state } from './helpers';
 
 test.describe('基本流程', () => {
   test.beforeEach(async ({ page }) => {
@@ -214,6 +214,55 @@ test.describe('基本流程', () => {
     await page.getByRole('button', { name: '二经绞纱' }).click();
     await expect(page.locator('.motif')).toBeHidden();
     expect((await state(page)).scale).toBeNull();
+  });
+
+  test('卷草、祥云、雷纹：比织机宽，只有原大；小图框出看得见的一段；“自己画”照最近看过的几何纹样起稿', async ({
+    page,
+  }) => {
+    await open(page, '#hua.gui.2-top');
+    const sizes = page.getByRole('group', { name: '花样大小' });
+    const note = page.locator('.motif__scale-note');
+    const big = sizes.getByRole('button', { name: '2 倍' });
+    await expect(big).toHaveAttribute('aria-pressed', 'true');
+
+    for (const [name, id, picks] of [
+      ['卷草', 'juancao', 64],
+      ['祥云', 'yun', 88],
+      ['雷纹', 'lei', 48],
+    ] as const) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`#hua\\.${id}-top$`));
+      expect(await state(page)).toMatchObject({ motif: id, scale: 1 });
+      await expect(sizes.getByRole('button', { name: '原大' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await expect(big).toBeDisabled();
+      await expect(sizes.getByRole('button', { name: '3 倍' })).toBeDisabled();
+      await expect(note).toContainText(`一个循环要 33 根绞经、${picks} 梭`);
+      await expect(note).toContainText('只看得见中间 11 根绞经');
+      await expect(
+        page.getByRole('img', {
+          name: `${name}花样的一个循环，深色格是花部；框出的是三维画面里看得见的中间 11 根绞经`,
+        }),
+      ).toBeVisible();
+    }
+
+    // 地址里给宽花样写了倍数：不认，按原大。
+    await open(page, '#ping.yun.3-top');
+    expect(await state(page)).toMatchObject({ weave: 'pinghua', motif: 'yun', scale: 1 });
+    await expect(big).toBeDisabled();
+
+    // 换回几何纹样，倍数又能选。
+    await page.getByRole('button', { name: '龟背', exact: true }).click();
+    await expect(big).toBeEnabled();
+    await expect(note).toBeHidden();
+
+    // 宽花样放不进 11 根宽的格子：从祥云点“自己画”，底稿是最近看过的龟背。
+    await page.getByRole('button', { name: '祥云', exact: true }).click();
+    await page.getByRole('button', { name: '自己画', exact: true }).click();
+    await expect(page.getByRole('button', { name: '照“龟背”重画' })).toBeVisible();
+    await expect(page).toHaveURL(/#ping\.x0f83062023060f8000-top$/);
   });
 
   test('自己画花样：点、键盘、对称、长短、清空、对调都写进地址栏，不加历史；刷新和再次打开都还在', async ({
@@ -687,6 +736,49 @@ test.describe('织成的布', () => {
     await clothReady(page);
     await expect(farBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(coded).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('标出花部：只有能换花样的组织才有；花部的纱变色；选择记住，换到没有花样的组织按本色画', async ({
+    page,
+  }) => {
+    await prime(page, { tour: '1', clothZoom: 'far' });
+    await open(page, '#ping.yun-top');
+    const card = page.locator('#cloth');
+    const natural = card.getByRole('button', { name: '本色', exact: true });
+    const figure = card.getByRole('button', { name: '标出花部', exact: true });
+    await clothReady(page);
+    await expect(natural).toHaveAttribute('aria-pressed', 'true');
+    await expect(figure).toHaveAttribute('aria-pressed', 'false');
+    expect(await clothMarked(page)).toBeLessThan(0.005);
+    const plain = await clothPixels(page);
+
+    await figure.click();
+    await expect(figure).toHaveAttribute('aria-pressed', 'true');
+    await expect(natural).toHaveAttribute('aria-pressed', 'false');
+    await clothReady(page);
+    // 祥云的花部占三成上下，纱又只盖住布面的一部分：变色的像素在一成到四成之间。
+    const marked = await clothMarked(page);
+    expect(marked).toBeGreaterThan(0.1);
+    expect(marked).toBeLessThan(0.4);
+    // 只换颜色，纱和孔的位置不变。
+    expect((await clothPixels(page)).yarn).toBe(plain.yarn);
+
+    // 没有花样的组织：按钮收起，按本色画。
+    await page.getByRole('button', { name: '四经绞素罗' }).click();
+    await clothReady(page);
+    await expect(figure).toBeHidden();
+    await expect(natural).toHaveAttribute('aria-pressed', 'true');
+    expect(await clothMarked(page)).toBeLessThan(0.005);
+
+    // 回到起花的组织，刷新后也还记着。
+    await page.getByRole('button', { name: '平纹地绞花' }).click();
+    await clothReady(page);
+    await expect(figure).toHaveAttribute('aria-pressed', 'true');
+    expect(await clothMarked(page)).toBeGreaterThan(0.1);
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(figure).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('后台线程的脚本加载不了时改在主线程画，不会一直停在“正在画”', async ({ page }) => {

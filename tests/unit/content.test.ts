@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { headingChars } from '../../src/content/headings';
 import type { StageFacts } from '../../src/content/types';
 import { zhCN } from '../../src/content/zh-CN';
-import { MOTIF_IDS, MOTIF_SCALES, STAGES, WEAVE_IDS, WEAVE_MOTIFS } from '../../src/core';
+import {
+  MOTIF_IDS,
+  MOTIF_SCALES,
+  STAGES,
+  WEAVE_IDS,
+  WEAVE_MOTIFS,
+  motifScales,
+} from '../../src/core';
 import { VIEW_IDS } from '../../src/render/camera';
 import { PART_IDS } from '../../src/render/scene';
 import {
@@ -184,7 +191,7 @@ describe('地址栏状态', () => {
     const seen = new Set<string>();
     for (const weave of WEAVE_IDS) {
       for (const motif of WEAVE_MOTIFS[weave] ?? []) {
-        for (const scale of MOTIF_SCALES) {
+        for (const scale of motifScales(motif)) {
           for (const view of VIEW_IDS) {
             const back = parseRoute(formatRoute({ weave, view, motif, scale }));
             expect(motifOf(back)).toBe(motif);
@@ -194,7 +201,8 @@ describe('地址栏状态', () => {
         }
       }
     }
-    expect(seen.size).toBe(3 * MOTIF_IDS.length * MOTIF_SCALES.length * VIEW_IDS.length);
+    // 六种几何纹样各三种大小，卷草、祥云、雷纹只有原大。
+    expect(seen.size).toBe(3 * (6 * MOTIF_SCALES.length + 3) * VIEW_IDS.length);
     expect(formatRoute({ weave: 'hualuo', view: 'top', scale: 2 })).toBe('#hua.ling.2-top');
     expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'gui', scale: 3 })).toBe(
       '#hua.gui.3-top',
@@ -211,6 +219,12 @@ describe('地址栏状态', () => {
     expect(scaleOf({ weave: 'gauze', view: 'top', scale: 2 })).toBeNull();
     expect(scaleOf({ weave: 'jiaohua', view: 'top' })).toBe(1);
     expect(formatRoute({ weave: 'gauze', view: 'top', scale: 2 })).toBe('#sha-top');
+    // 本身就宽的花样不能放大：地址里写了倍数也不认，写出来时不带倍数。
+    expect(parseRoute('#hua.yun.2-top')).toEqual({ weave: 'hualuo', view: 'top', motif: 'yun' });
+    expect(scaleOf({ weave: 'pinghua', view: 'top', motif: 'juancao', scale: 3 })).toBe(1);
+    expect(formatRoute({ weave: 'jiaohua', view: 'top', motif: 'lei', scale: 2 })).toBe(
+      '#jiao.lei-top',
+    );
   });
 
   it('花样只对能换花样的组织有效，认不出的花样退回默认', () => {

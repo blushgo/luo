@@ -2,8 +2,8 @@ export * from './types';
 export { DIM } from './dims';
 export { buildLoom } from './loom';
 export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, maxWeftRows, rowOffset } from './frame';
-export { buildSwatch, swatchTile } from './swatch';
-export type { Swatch, SwatchYarn } from './swatch';
+export { buildSwatch, inFigure, swatchTile } from './swatch';
+export type { Swatch, SwatchFigure, SwatchYarn } from './swatch';
 export { cellAt, endRadius, liftAt, rowXs, slotsOf, suppAt, validateWeave } from './pattern';
 export {
   STAGES,
@@ -21,6 +21,7 @@ export {
   CUSTOM_MAX_ROWS,
   DEFAULT_MOTIF,
   MOTIF_IDS,
+  MOTIF_MAX_WIDTH,
   MOTIF_SCALES,
   MOTIF_WIDTH,
   WEAVES,
@@ -36,6 +37,9 @@ export {
   jiaohua,
   motifCells,
   motifGrid,
+  motifScales,
+  motifWidth,
+  motifWraps,
   pinghua,
   sanjing,
   sijing,
