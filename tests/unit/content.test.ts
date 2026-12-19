@@ -113,12 +113,32 @@ describe('文案', () => {
     expect(c.note).toContain('不是真实罗的尺寸');
     for (const id of WEAVE_IDS) {
       const name = zhCN.weaves[id].name;
-      expect(c.figure(name, null, false)).toContain(name);
-      expect(c.figure(name, null, true)).not.toBe(c.figure(name, null, false));
+      expect(c.figure(name, null, false, false)).toContain(name);
+      expect(c.figure(name, null, true, false)).not.toBe(c.figure(name, null, false, false));
     }
-    expect(c.figure('花罗', '龟背', true)).toContain('龟背');
-    const all = [c.figure('花罗', '龟背', true), c.figure('纱', null, false)].join('\n');
+    expect(c.figure('花罗', '龟背', true, false)).toContain('龟背');
+    const all = [
+      c.figure('花罗', '龟背', true, false),
+      c.figure('纱', null, false, false),
+      c.figure('花罗', '龟背', true, true),
+    ].join('\n');
     for (const word of ['唯一', '最早', '真实效果']) expect(all).not.toContain(word);
+  });
+
+  it('“像真布”也写明是示意：凭观感调的，走法仍是理想几何，不计受力变形；文字替代说明画法不同', () => {
+    const c = zhCN.cloth;
+    expect(c.looks).toEqual({ diagram: '看结构', fabric: '像真布' });
+    for (const part of ['示意', '凭观感调的', '没有算受力和变形', '都会不一样'])
+      expect(c.fabricNote).toContain(part);
+    for (const far of [false, true]) {
+      const plain = c.figure('四经绞素罗', null, far, false);
+      const fabric = c.figure('四经绞素罗', null, far, true);
+      expect(fabric).not.toBe(plain);
+      expect(fabric).toContain('示意图');
+      expect(fabric).toContain('接近真布');
+      expect(plain).toContain('深色处是孔');
+      expect(fabric).not.toContain('深色处是孔');
+    }
   });
 
   it('不出现无法核实的绝对化说法', () => {

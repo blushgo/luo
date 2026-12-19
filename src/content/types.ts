@@ -173,18 +173,23 @@ export interface Content {
   cloth: {
     title: string;
     lead: string;
+    /** 画法：看结构（纱画粗，看清怎么绞）或像真布（纱画细，加光泽和影子）。 */
+    lookLabel: string;
+    looks: { diagram: string; fabric: string };
     zoomLabel: string;
     zoom: { near: string; far: string };
     colorLabel: string;
     colors: { natural: string; coded: string; figure: string };
     /** 画布的文字替代。motif 为空表示该组织没有花样可换。 */
-    figure: (weave: string, motif: string | null, far: boolean) => string;
+    figure: (weave: string, motif: string | null, far: boolean, fabric: boolean) => string;
     loading: string;
     /** 画不出来时（后台线程和主线程都失败）的提示。 */
     failed: string;
     note: string;
     /** “标出花部”的说明，只在有花样的组织下显示。 */
     figureNote: string;
+    /** “像真布”画法的说明，代替 note。 */
+    fabricNote: string;
   };
   parts: Record<PartKey, { name: string; body: string }>;
   /** 有甲、乙两套绞综时，第一套的名字。 */

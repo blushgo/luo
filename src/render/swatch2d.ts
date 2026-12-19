@@ -25,8 +25,34 @@ export interface SwatchStyle {
   colors: SwatchColors;
   /** 衬底颜色（0xRRGGBB）：孔眼里露出来的就是它。 */
   backing: number;
-  /** 每个像素在每个方向上取几个样（1 或 2）：远看时纱线细，取 2 样边缘不起锯齿。 */
+  /** 每个像素在每个方向上取几个样（1 到 3）：纱线细时多取样，边缘才不起锯齿。 */
   samples?: number;
+  /** 像真布的画法；省略即画结构示意。 */
+  fabric?: FabricLook;
+}
+
+/**
+ * 像真布的画法：纱线画细之外（见 {@link SwatchStyle.thickness}）再加三样处理。
+ * 都只改“怎么画”，不改纱线的走法；数值是凭观感调的，不是量出来的。
+ */
+export interface FabricLook {
+  /** 丝光：顺着纱的方向反光，纱的走向不同，亮的地方就不同（0 为不加）。 */
+  sheen: number;
+  /** 布在衬底上投的影子有多深（0 到 1）。 */
+  shadow: number;
+  /** 布离衬底多高（模型单位）：影子按这个高度顺着光偏出去。 */
+  lift: number;
+  /** 纱线的不匀：粗细、位置、深浅各有一点随机的出入（0 为完全整齐）。 */
+  uneven: number;
+}
+
+/** 由整数得到 [0, 1) 的伪随机数：同样的输入总得到同样的结果，画出来的布可以复现。 */
+function hash(n: number): number {
+  let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  x ^= x >>> 16;
+  return (x >>> 0) / 4294967296;
 }
 
 /**
@@ -58,6 +84,10 @@ export function yarnColor(y: SwatchYarn, colors: SwatchColors): number {
 
 /** 纱的截面高与宽之比。 */
 const FLAT = 0.6;
+/** 丝光亮带的集中程度：越大，只有走向正好的那一小段纱才亮。 */
+const SHEEN_POWER = 10;
+/** 金线的亮带是丝纱的几倍。 */
+const GOLD_GLOSS = 3.5;
 /** 纤维纹的密度（每个半径内的弧度）。 */
 const FIBERS = 30;
 
@@ -81,7 +111,9 @@ export function rasterizeSwatch(
   height: number,
   style: SwatchStyle,
 ): Uint8ClampedArray<ArrayBuffer> {
-  const ss = Math.max(1, Math.min(2, Math.round(style.samples ?? 1)));
+  const ss = Math.max(1, Math.min(3, Math.round(style.samples ?? 1)));
+  const fab = style.fabric;
+  const uneven = fab?.uneven ?? 0;
   const W = width * ss;
   const Hh = height * ss;
   const scale = style.scale * ss;
@@ -95,20 +127,25 @@ export function rasterizeSwatch(
   swatch.yarns.forEach((y, yi) => {
     // 截面是椭圆：横向半径 R，竖向 R / k。先把高度放大 k 倍按圆来求交，再缩回去。
     const [fv, fh] = ribbon(y);
-    const R = y.radius * th * scale * fh;
+    // 不匀：每根纱粗细差一点，经纱左右、纬纱前后偏一点。
+    const R = y.radius * th * scale * fh * (1 + uneven * 0.3 * (hash(yi * 3) - 0.5));
+    const shift = uneven * 0.06 * (hash(yi * 3 + 1) - 0.5) * scale;
+    const sx = y.kind === 'weft' ? 0 : shift;
+    const sy = y.kind === 'weft' ? shift : 0;
     const k = fh / fv;
     const R2 = R * R;
     const p = y.points;
     const phase = yi * 2.399;
     // 纱在画面上太细时纹路只会变成摩尔纹，就不画了。
-    const fiberAmp = 0.05 * Math.min(1, Math.max(0, (R - 3) / 6));
+    // 真布里纹路重一些：一根丝纱是许多根茧丝并成的，不是一根光滑的棍。
+    const fiberAmp = (fab ? 0.11 : 0.05) * Math.min(1, Math.max(0, (R - 3) / 6));
     for (let i = 0; i + 5 < p.length; i += 3) {
-      const ax = (p[i] as number) * scale;
+      const ax = (p[i] as number) * scale + sx;
       const ah = (p[i + 1] as number) * th * scale * k;
-      const ay = (p[i + 2] as number) * scale;
-      const bx = (p[i + 3] as number) * scale;
+      const ay = (p[i + 2] as number) * scale + sy;
+      const bx = (p[i + 3] as number) * scale + sx;
       const bh = (p[i + 4] as number) * th * scale * k;
-      const by = (p[i + 5] as number) * scale;
+      const by = (p[i + 5] as number) * scale + sy;
       const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - R));
       const x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx) + R));
       const y0 = Math.max(0, Math.floor(Math.min(ay, by) - R));
@@ -125,6 +162,15 @@ export function rasterizeSwatch(
       const px_ = -dy / fl;
       const py_ = dx / fl;
       const a = L2 > 1e-9 ? flat / L2 : 0;
+      // 丝光：纱的方向（压扁后的）与半程向量越垂直越亮。
+      let glint = 0;
+      if (fab && fab.sheen > 0) {
+        const th_ = (dh / k) * FLAT;
+        const tl = Math.hypot(dx, dy, th_) || 1;
+        const tH = (dx * H[0] + dy * H[1] + th_ * H[2]) / tl;
+        // 片金是金属的，亮带比丝纱强得多。
+        glint = fab.sheen * (y.color === 'gold' ? GOLD_GLOSS : 1) * (1 - tH * tH) ** SHEEN_POWER;
+      }
       for (let py = y0; py <= y1; py++) {
         const cy = py + 0.5;
         for (let px = x0; px <= x1; px++) {
@@ -196,10 +242,16 @@ export function rasterizeSwatch(
           // 纱轴越低越暗：模型高度大约在 ±0.11 之间。
           const ao = 0.62 + 0.38 * Math.min(1, Math.max(0, (hc / (th * scale) + 0.11) / 0.22));
           // 一根丝纱由许多根茧丝并成，顺着纱的方向有细细的纹路。
-          const fiber = 1 + fiberAmp * Math.sin(across * FIBERS + phase);
-          diffuse[o] = (0.45 + 0.6 * lam) * ao * fiber;
+          const fiber =
+            1 +
+            fiberAmp *
+              (Math.sin(across * FIBERS + phase) +
+                (fab ? 0.6 * Math.sin(across * 11 + phase * 1.7) : 0));
+          // 真布：光更柔（环境光多、明暗差小），一束茧丝并成的纱不像圆棍那样黑白分明。
+          diffuse[o] = (fab ? 0.66 + 0.36 * lam : 0.45 + 0.6 * lam) * ao * fiber;
           const sh = Math.max(0, nx * H[0] + ny * H[1] + nh * H[2]);
-          spec[o] = 0.32 * sh ** 28 * ao;
+          // 真布：高光顺着纱铺开成一条亮带（纱边上淡下去），不再是一个圆点。
+          spec[o] = fab ? glint * nh * nh * ao : 0.32 * sh ** 28 * ao;
         }
       }
     }
@@ -207,6 +259,9 @@ export function rasterizeSwatch(
 
   // 上色，再按取样数合并。
   const colors = swatch.yarns.map((y) => yarnColor(y, style.colors));
+  // 不匀：每根纱深浅差一点。
+  const tone = swatch.yarns.map((_, yi) => 1 + uneven * 0.16 * (hash(yi * 3 + 2) - 0.5));
+  const shade = fab && fab.shadow > 0 ? castShadow(yarnOf, W, Hh, fab, scale) : null;
   // 标出花部：逐个取样点查它落在花部还是地部（孔眼里的衬底不变色）。
   let mark: Uint8Array | null = null;
   if (style.colors === 'figure' && swatch.figure) {
@@ -231,14 +286,18 @@ export function rasterizeSwatch(
         for (let sx = 0; sx < ss; sx++) {
           const k = (py * ss + sy) * W + px * ss + sx;
           const yi = yarnOf[k] as number;
+          const wave = fab
+            ? unevenLight((px + 0.5) / style.scale, (py + 0.5) / style.scale, uneven)
+            : 1;
           if (yi < 0) {
-            r += br;
-            g += bg;
-            b += bb;
+            const lit = (shade ? 1 - (shade[k] as number) : 1) * wave;
+            r += br * lit;
+            g += bg * lit;
+            b += bb * lit;
             continue;
           }
           const c = mark?.[k] === 1 ? FIGURE : (colors[yi] as number);
-          const d = diffuse[k] as number;
+          const d = (diffuse[k] as number) * (tone[yi] as number) * wave;
           const s = (spec[k] as number) * 255;
           r += ((c >> 16) & 0xff) * d + s;
           g += ((c >> 8) & 0xff) * d + s;
@@ -253,4 +312,63 @@ export function rasterizeSwatch(
     }
   }
   return out;
+}
+
+/**
+ * 布面不会绝对平整，光也不会绝对均匀：给整幅画面加一层很缓的明暗起伏（几个花样循环才变一次）。
+ * x、y 是模型单位，所以换分辨率不会变样。
+ */
+function unevenLight(x: number, y: number, amount: number): number {
+  const a = Math.sin(x * 0.19 + 1.3) * Math.sin(y * 0.23 + 0.4);
+  const b = Math.sin(x * 0.071 - y * 0.053 + 2.1);
+  return 1 + amount * (0.025 * a + 0.02 * b);
+}
+
+/**
+ * 布在衬底上的影子：把“有纱”的地方顺着光偏出去一点，再抹开。
+ * 返回每个取样点被遮掉的比例（0 到 fab.shadow）。
+ */
+function castShadow(
+  yarnOf: Int32Array,
+  W: number,
+  Hh: number,
+  fab: FabricLook,
+  scale: number,
+): Float32Array {
+  // 光从左上来，影子落在右下：偏移 = 高度 × 光的水平分量 / 竖直分量。
+  const ox = Math.round((-L[0] / L[2]) * fab.lift * scale);
+  const oy = Math.round((-L[1] / L[2]) * fab.lift * scale);
+  const r = Math.max(1, Math.round(fab.lift * scale * 0.6));
+  const cover = new Float32Array(W * Hh);
+  for (let y = 0; y < Hh; y++) {
+    const yy = Math.min(Hh - 1, Math.max(0, y - oy));
+    for (let x = 0; x < W; x++) {
+      const xx = Math.min(W - 1, Math.max(0, x - ox));
+      if ((yarnOf[yy * W + xx] as number) >= 0) cover[y * W + x] = 1;
+    }
+  }
+  // 横竖各抹一遍（滑动窗口求平均），边缘取最近的值。
+  const tmp = new Float32Array(W * Hh);
+  const n = 2 * r + 1;
+  for (let y = 0; y < Hh; y++) {
+    let sum = 0;
+    for (let d = -r; d <= r; d++) sum += cover[y * W + Math.min(W - 1, Math.max(0, d))] as number;
+    for (let x = 0; x < W; x++) {
+      tmp[y * W + x] = sum / n;
+      sum +=
+        (cover[y * W + Math.min(W - 1, x + r + 1)] as number) -
+        (cover[y * W + Math.max(0, x - r)] as number);
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let d = -r; d <= r; d++) sum += tmp[Math.min(Hh - 1, Math.max(0, d)) * W + x] as number;
+    for (let y = 0; y < Hh; y++) {
+      cover[y * W + x] = (sum / n) * fab.shadow;
+      sum +=
+        (tmp[Math.min(Hh - 1, y + r + 1) * W + x] as number) -
+        (tmp[Math.max(0, y - r) * W + x] as number);
+    }
+  }
+  return cover;
 }

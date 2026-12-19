@@ -358,3 +358,111 @@ describe('布样：标出花部', () => {
     expect(Array.from(b)).toEqual(Array.from(a));
   });
 });
+
+describe('布样：像真布的画法', () => {
+  const BACKING = 0x56657a;
+  const look = { sheen: 0.22, shadow: 0.5, lift: 0.25, uneven: 1 };
+  const base = { scale: 24, thickness: 1.7, colors: 'natural' as const, backing: BACKING };
+  const [w, h] = [192, 144];
+  const isBacking = (d: Uint8ClampedArray, o: number): boolean =>
+    d[o] === 0x56 && d[o + 1] === 0x65 && d[o + 2] === 0x7a;
+  const holes = (d: Uint8ClampedArray): number => {
+    let n = 0;
+    for (let o = 0; o < d.length; o += 4) if (isBacking(d, o)) n++;
+    return n / (d.length / 4);
+  };
+
+  it('同样的输入得到同样的图（不匀是定死的伪随机，不是每次都变）', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const a = rasterizeSwatch(s, w, h, { ...base, fabric: look });
+    const b = rasterizeSwatch(s, w, h, { ...base, fabric: look });
+    expect(Array.from(a)).toEqual(Array.from(b));
+  });
+
+  it.each(WEAVE_IDS)('%s：纱画细了，露出的衬底比“看结构”多', (id) => {
+    const s = buildSwatch(model(id), 8, 6);
+    const flat = { sheen: 0, shadow: 0, lift: 0.25, uneven: 0 };
+    const thick = rasterizeSwatch(s, w, h, { ...base, thickness: 2.6 });
+    const thin = rasterizeSwatch(s, w, h, { ...base, fabric: flat });
+    expect(holes(thin)).toBeGreaterThan(holes(thick) + 0.05);
+    // 细归细，纱还是占了画面的一部分。
+    expect(holes(thin)).toBeLessThan(0.8);
+  });
+
+  it('影子只落在衬底上：纱不变，衬底只会变暗，而且确实有地方变暗了', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const off = rasterizeSwatch(s, w, h, { ...base, fabric: { ...look, uneven: 0, shadow: 0 } });
+    const on = rasterizeSwatch(s, w, h, { ...base, fabric: { ...look, uneven: 0 } });
+    let darker = 0;
+    let open = 0;
+    for (let o = 0; o < off.length; o += 4) {
+      if (isBacking(off, o)) {
+        open++;
+        for (let i = 0; i < 3; i++)
+          expect(on[o + i] as number).toBeLessThanOrEqual(off[o + i] as number);
+        if ((on[o] as number) < (off[o] as number) - 8) darker++;
+      } else {
+        for (let i = 0; i < 3; i++) expect(on[o + i]).toBe(off[o + i]);
+      }
+    }
+    expect(open).toBeGreaterThan(0);
+    expect(darker / open).toBeGreaterThan(0.3);
+    // 影子最深也只遮掉一半。
+    let min = 255;
+    for (let o = 0; o < off.length; o += 4)
+      if (isBacking(off, o)) min = Math.min(min, on[o] as number);
+    expect(min).toBeGreaterThanOrEqual(Math.floor(0x56 * 0.5) - 1);
+  });
+
+  it('丝光只让纱变亮，不动衬底；金线亮得比丝纱多', () => {
+    const s = buildSwatch(model('zhijin'), 8, 6);
+    const plain = { ...look, uneven: 0, shadow: 0, sheen: 0 };
+    const off = rasterizeSwatch(s, w, h, { ...base, fabric: plain });
+    const on = rasterizeSwatch(s, w, h, { ...base, fabric: { ...plain, sheen: 0.22 } });
+    let gold = 0;
+    let silk = 0;
+    for (let o = 0; o < off.length; o += 4) {
+      const gain = (on[o + 2] as number) - (off[o + 2] as number);
+      expect(gain).toBeGreaterThanOrEqual(0);
+      if (isBacking(off, o)) expect(gain).toBe(0);
+      // 金线：红比蓝多得多；丝纱红蓝相近。
+      else if ((off[o] as number) - (off[o + 2] as number) > 80) gold = Math.max(gold, gain);
+      else silk = Math.max(silk, gain);
+    }
+    expect(silk).toBeGreaterThan(10);
+    expect(gold).toBeGreaterThan(silk * 1.5);
+  });
+
+  it('不匀：每根纱粗细、位置、深浅有出入，画面也有很缓的明暗起伏，但幅度都小', () => {
+    const s = buildSwatch(model('gauze'), 8, 6);
+    const even = rasterizeSwatch(s, w, h, { ...base, fabric: { ...look, shadow: 0, uneven: 0 } });
+    const rough = rasterizeSwatch(s, w, h, { ...base, fabric: { ...look, shadow: 0 } });
+    expect(Array.from(rough)).not.toEqual(Array.from(even));
+    // 露出的衬底多少差不了几个百分点；整幅的平均亮度也差不多。
+    // （不匀时衬底也跟着明暗起伏，按“蓝比红多、亮度差不出一成”来认。）
+    const open = (d: Uint8ClampedArray): number => {
+      let n = 0;
+      for (let o = 0; o < d.length; o += 4) {
+        const [r, , bl] = [d[o] as number, d[o + 1] as number, d[o + 2] as number];
+        if (bl > r * 1.3 && Math.abs(r - 0x56) < 0x56 * 0.1) n++;
+      }
+      return n / (d.length / 4);
+    };
+    expect(open(even)).toBeCloseTo(holes(even), 6);
+    expect(Math.abs(open(even) - open(rough))).toBeLessThan(0.06);
+    const mean = (d: Uint8ClampedArray) => d.reduce((sum, v) => sum + v, 0) / d.length;
+    expect(Math.abs(mean(even) - mean(rough)) / mean(even)).toBeLessThan(0.05);
+  });
+
+  it('不给 fabric 就是原来的结构示意：多出的选项不影响它', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const a = rasterizeSwatch(s, w, h, { ...base, thickness: 2.6, backing: 0x2a2622 });
+    const b = rasterizeSwatch(s, w, h, {
+      ...base,
+      thickness: 2.6,
+      backing: 0x2a2622,
+      samples: 1,
+    });
+    expect(Array.from(a)).toEqual(Array.from(b));
+  });
+});

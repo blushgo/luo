@@ -781,6 +781,69 @@ test.describe('织成的布', () => {
     await expect(figure).toHaveAttribute('aria-pressed', 'true');
   });
 
+  test('像真布：换画法后重画，衬底换成蓝灰色，颜色选项收起、说明换掉；选择记住，换回来原样', async ({
+    page,
+  }) => {
+    await prime(page, { tour: '1', clothColors: 'figure' });
+    await open(page, '#ping-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    const diagram = card.getByRole('button', { name: '看结构', exact: true });
+    const fabric = card.getByRole('button', { name: '像真布', exact: true });
+    const colors = card.getByRole('group', { name: '颜色' });
+    await clothReady(page);
+    await expect(diagram).toHaveAttribute('aria-pressed', 'true');
+    await expect(fabric).toHaveAttribute('aria-pressed', 'false');
+    await expect(colors).toBeVisible();
+    await expect(card.locator('.cloth__note').first()).toContainText('不是真实罗的尺寸');
+    const before = await clothPixels(page);
+    expect(await clothMarked(page)).toBeGreaterThan(0.05);
+
+    await fabric.click();
+    await expect(fabric).toHaveAttribute('aria-pressed', 'true');
+    await expect(diagram).toHaveAttribute('aria-pressed', 'false');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /照接近真布的样子画，近看/);
+    // 分色、标出花部是看结构用的：收起，画出来的是本色。
+    await expect(colors).toBeHidden();
+    await expect(card.getByText('标出花部：在本色上')).toBeHidden();
+    await expect(card.locator('.cloth__note').first()).toContainText('没有算受力和变形');
+    expect(await clothMarked(page)).toBeLessThan(0.005);
+    const real = await clothPixels(page);
+    expect(real.sum).not.toBe(before.sum);
+    // 衬底是蓝灰色：蓝比红多不少的像素占了看得出的一块（看结构时衬底是暖的深色，没有这种像素）。
+    const bluish = () =>
+      canvas.evaluate((c: HTMLCanvasElement) => {
+        const d = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data ?? [];
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if ((d[i + 2] as number) - (d[i] as number) > 20) n++;
+        return n / (d.length / 4);
+      });
+    expect(await bluish()).toBeGreaterThan(0.1);
+
+    // 远看照样能用。
+    await card.getByRole('button', { name: '远看', exact: true }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /照接近真布的样子画，远看/);
+    expect((await clothPixels(page)).sum).not.toBe(real.sum);
+
+    // 刷新后还是像真布；换回看结构，原来选的“标出花部”还在。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(fabric).toHaveAttribute('aria-pressed', 'true');
+    await expect(colors).toBeHidden();
+    await diagram.click();
+    await clothReady(page);
+    await expect(colors).toBeVisible();
+    await expect(card.getByRole('button', { name: '标出花部', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(await bluish()).toBeLessThan(0.005);
+    expect(await clothMarked(page)).toBeGreaterThan(0.05);
+  });
+
   test('后台线程的脚本加载不了时改在主线程画，不会一直停在“正在画”', async ({ page }) => {
     // 比如页面开着的时候站点更新了，旧的线程脚本已经不在。
     let blocked = 0;

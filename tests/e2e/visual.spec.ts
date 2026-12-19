@@ -5,7 +5,7 @@ import type { Stage } from './helpers';
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 8 种花样的俯视布面，
  * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），放大花样的三张、自己画的三张、
- * 宽花样（卷草、祥云、雷纹）的五张；桌面与手机各一套基线（共 214 张）。
+ * 宽花样（卷草、祥云、雷纹）的五张、像真布的四张；桌面与手机各一套基线（共 222 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -160,6 +160,22 @@ for (const [slug, colors, file] of [
 ] as const) {
   test(`宽花样 · 织成的布 · ${file}`, async ({ page }) => {
     await prime(page, { tour: '1', clothZoom: 'far', clothColors: colors });
+    await open(page, `#${slug}-top`);
+    await page.evaluate(() => document.fonts.ready);
+    await clothReady(page);
+    await expect(page.locator('#cloth')).toHaveScreenshot(file);
+  });
+}
+
+/** 像真布的画法：素罗近看、起花远看、金线、宽花样各一张。 */
+for (const [slug, zoom, file] of [
+  ['si', 'near', 'fabric-sijing.png'],
+  ['ping', 'far', 'fabric-pinghua-far.png'],
+  ['jin', 'near', 'fabric-zhijin.png'],
+  ['hua.juancao', 'far', 'fabric-hualuo-juancao-far.png'],
+] as const) {
+  test(`像真布 · 织成的布 · ${file}`, async ({ page }) => {
+    await prime(page, { tour: '1', clothLook: 'fabric', clothZoom: zoom });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);
     await clothReady(page);
