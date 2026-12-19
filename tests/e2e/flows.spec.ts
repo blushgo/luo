@@ -6,11 +6,14 @@ import {
   clothTone,
   noClothGpu,
   open,
+  paintSpeed,
   prime,
   seek,
   settle,
   state,
+  watchCloth,
 } from './helpers';
+import type { ClothFrame } from './helpers';
 
 test.describe('基本流程', () => {
   test.beforeEach(async ({ page }) => {
@@ -1112,6 +1115,261 @@ test.describe('织成的布', () => {
     expect((await clothPixels(page)).sum).toBe(settled);
   });
 
+  test('收紧：切到受力后，看得见纱从理想走法一步步收紧，走完和刷新后从头画的一样；设了“减少动效”或画得慢时直接给结果', async ({
+    page,
+    browser,
+  }) => {
+    // 演不演过程要看这台机器画一帧多久：这里固定当作画得快。
+    await paintSpeed(page, true);
+    await prime(page, { tour: '1', clothLook: 'fabric', clothRelax: '0' });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    const on = card.getByRole('button', { name: '受力后', exact: true });
+    const off = card.getByRole('button', { name: '理想走法', exact: true });
+    await clothReady(page);
+    const ideal = (await clothPixels(page)).sum;
+
+    /** 点一下“受力后”，交回这期间画布每一次变化，和最后停下来的样子。 */
+    const tighten = async (): Promise<{ frames: ClothFrame[]; settled: number }> => {
+      const stop = await watchCloth(page);
+      await on.click();
+      await clothReady(page);
+      // 多等两帧，把最后那一笔（撤掉“正在画”）也记上。
+      await settle(page);
+      return { frames: await stop(), settled: (await clothPixels(page)).sum };
+    };
+    const first = await tighten();
+    expect(first.settled).not.toBe(ideal);
+    // 中途的画面既不是开头也不是结尾，至少两张不一样的；这时卡片标着“正在画”，状态栏写着纱在收紧。
+    const midway = (run: { frames: ClothFrame[]; settled: number }): ClothFrame[] =>
+      run.frames.filter((f) => f.sum !== ideal && f.sum !== run.settled);
+    expect(new Set(midway(first).map((f) => f.sum)).size).toBeGreaterThanOrEqual(2);
+    for (const f of midway(first)) {
+      expect(f.busy).toBe(true);
+      expect(f.status).toBe('纱线正在收紧……');
+    }
+    expect(first.frames.at(-1)).toEqual({ sum: first.settled, busy: false, status: '' });
+
+    // 算过一遍了，再切一次照样从头演一遍，停在同一个样子。
+    await off.click();
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(ideal);
+    const again = await tighten();
+    expect(again.settled).toBe(first.settled);
+    expect(new Set(midway(again).map((f) => f.sum)).size).toBeGreaterThanOrEqual(2);
+
+    // 刷新后从头算、从头画：和刚才停下来的一样。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(on).toHaveAttribute('aria-pressed', 'true');
+    expect((await clothPixels(page)).sum).toBe(first.settled);
+
+    // 系统设了“减少动效”：不演过程，画面从理想走法直接换成结果。
+    const context = await browser.newContext({
+      reducedMotion: 'reduce',
+      viewport: page.viewportSize(),
+      deviceScaleFactor: await page.evaluate(() => window.devicePixelRatio),
+    });
+    const quiet = await context.newPage();
+    await prime(quiet, { tour: '1', clothLook: 'fabric', clothRelax: '0' });
+    await open(quiet, '#heng3-top');
+    await clothReady(quiet);
+    expect((await clothPixels(quiet)).sum).toBe(ideal);
+    const stop = await watchCloth(quiet);
+    await quiet.locator('#cloth').getByRole('button', { name: '受力后', exact: true }).click();
+    await clothReady(quiet);
+    await settle(quiet);
+    const frames = await stop();
+    expect((await clothPixels(quiet)).sum).toBe(first.settled);
+    expect(frames.filter((f) => f.sum !== ideal && f.sum !== first.settled)).toEqual([]);
+    expect(frames.some((f) => f.status === '纱线正在收紧……')).toBe(false);
+    await context.close();
+
+    // 显卡画一帧要很久（比如浏览器拿 CPU 模拟显卡）：也不演过程。
+    for (const relax of ['0', '1']) {
+      const slow = await browser.newContext({
+        viewport: page.viewportSize(),
+        deviceScaleFactor: await page.evaluate(() => window.devicePixelRatio),
+      });
+      const heavy = await slow.newPage();
+      await paintSpeed(heavy, false);
+      await prime(heavy, { tour: '1', clothLook: 'fabric', clothRelax: relax });
+      await open(heavy, '#heng3-top');
+      const toggle = heavy.locator('#cloth').getByRole('button', { name: '受力后', exact: true });
+      let seen: ClothFrame[];
+      if (relax === '0') {
+        // 先画过一张（理想走法），已经知道画得慢：切到受力后直接要结果。
+        await clothReady(heavy);
+        const end = await watchCloth(heavy);
+        await toggle.click();
+        await clothReady(heavy);
+        await settle(heavy);
+        seen = await end();
+      } else {
+        // 一打开就是受力后，还不知道快慢：画完开头那一张发现慢，剩下的不再一步步要。
+        const end = await watchCloth(heavy);
+        await clothReady(heavy);
+        await settle(heavy);
+        seen = await end();
+      }
+      await expect(heavy.locator('#cloth').getByRole('img')).toHaveAttribute(
+        'data-renderer',
+        'gpu',
+      );
+      expect((await clothPixels(heavy)).sum).toBe(first.settled);
+      // 除了还没画的空白、开头的理想走法、最后的结果，没有别的画面。
+      const blank = seen[0]?.sum;
+      const between = seen.filter(
+        (f) => f.sum !== blank && f.sum !== ideal && f.sum !== first.settled,
+      );
+      expect(between, `clothRelax=${relax}`).toEqual([]);
+      await slow.close();
+    }
+  });
+
+  test('松紧：受力后才有两个滑块；拖着的时候纱就接着动，松手才记住；读屏的说法和文字替代跟着变；刷新后记得', async ({
+    page,
+  }) => {
+    // 拖着就动要看这台机器画一帧多久：这里固定当作画得快。
+    await paintSpeed(page, true);
+    await prime(page, { tour: '1', clothLook: 'fabric' });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    const warp = card.getByRole('slider', { name: '经线松紧' });
+    const weft = card.getByRole('slider', { name: '纬线松紧' });
+    const stored = (): Promise<(string | null)[]> =>
+      page.evaluate(() => [
+        window.localStorage.getItem('luo.clothTenseWarp'),
+        window.localStorage.getItem('luo.clothTenseWeft'),
+      ]);
+    await clothReady(page);
+    for (const slider of [warp, weft]) {
+      await expect(slider).toBeVisible();
+      await expect(slider).toHaveValue('0');
+      await expect(slider).toHaveAttribute('aria-valuetext', '适中');
+      await expect(slider).toHaveAttribute('min', '-4');
+      await expect(slider).toHaveAttribute('max', '4');
+    }
+    await expect(card.getByText('松紧：这两个滑块')).toBeVisible();
+    await expect(canvas).toHaveAttribute('aria-label', /纱线按受力后的位置画，/);
+    const even = (await clothPixels(page)).sum;
+
+    // 只拖、不松手（只有 input，没有 change）：纱从现在的位置接着动，中途看得见；这时还没记住。
+    const move = (slider: typeof warp, value: string, type: 'input' | 'change'): Promise<void> =>
+      slider.evaluate(
+        (el: HTMLInputElement, [v, t]) => {
+          el.value = v as string;
+          el.dispatchEvent(new Event(t as string, { bubbles: true }));
+        },
+        [value, type],
+      );
+    const stop = await watchCloth(page);
+    await move(warp, '4', 'input');
+    await clothReady(page);
+    await settle(page);
+    const frames = await stop();
+    const tight = (await clothPixels(page)).sum;
+    expect(tight).not.toBe(even);
+    const midway = frames.filter((f) => f.sum !== even && f.sum !== tight);
+    expect(midway.length).toBeGreaterThanOrEqual(2);
+    for (const f of midway) expect(f.status).toBe('纱线正在收紧……');
+    await expect(warp).toHaveAttribute('aria-valuetext', '紧 4 档');
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /纱线按受力后的位置画（经线紧 4 档、纬线适中），/,
+    );
+    expect(await stored()).toEqual([null, null]);
+    // 松手：记住，不用再算一遍。
+    await move(warp, '4', 'change');
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(tight);
+    expect(await stored()).toEqual(['4', '0']);
+
+    // 键盘：方向键一下一档。
+    await weft.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(weft).toHaveValue('-1');
+    await expect(weft).toHaveAttribute('aria-valuetext', '松 1 档');
+    await clothReady(page);
+    expect(await stored()).toEqual(['4', '-1']);
+    await move(weft, '-4', 'input');
+    await move(weft, '-4', 'change');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /（经线紧 4 档、纬线松 4 档）/);
+    const dragged = await clothTone(page);
+    expect((await clothPixels(page)).sum).not.toBe(tight);
+
+    // 刷新后还是这两档；布是从理想走法按这组松紧重新算的，和一路拖过来的略有出入，整体一样。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(warp).toHaveValue('4');
+    await expect(weft).toHaveValue('-4');
+    await expect(weft).toHaveAttribute('aria-valuetext', '松 4 档');
+    const reloaded = await clothTone(page);
+    for (const k of ['r', 'g', 'b'] as const)
+      expect(Math.abs(reloaded[k] - dragged[k])).toBeLessThan(1.5);
+    const fresh = (await clothPixels(page)).sum;
+
+    // 理想走法、看结构时都没有这两个滑块；回到受力后，从头算出来的和刷新后那张一样。
+    await card.getByRole('button', { name: '理想走法', exact: true }).click();
+    await clothReady(page);
+    await expect(warp).toBeHidden();
+    await expect(card.getByText('松紧：这两个滑块')).toBeHidden();
+    await expect(canvas).not.toHaveAttribute('aria-label', /档/);
+    await card.getByRole('button', { name: '受力后', exact: true }).click();
+    await clothReady(page);
+    await expect(warp).toBeVisible();
+    expect((await clothPixels(page)).sum).toBe(fresh);
+    await card.getByRole('button', { name: '看结构', exact: true }).click();
+    await clothReady(page);
+    await expect(warp).toBeHidden();
+    await expect(weft).toBeHidden();
+    await expect(canvas).not.toHaveAttribute('aria-label', /档/);
+
+    // 存下的值不认识：按适中算，画出来和一开始的一样。
+    await page.evaluate(() => {
+      window.localStorage.setItem('luo.clothTenseWarp', '9');
+      window.localStorage.setItem('luo.clothTenseWeft', '松');
+      window.localStorage.setItem('luo.clothLook', 'fabric');
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(warp).toHaveValue('0');
+    await expect(weft).toHaveValue('0');
+    expect((await clothPixels(page)).sum).toBe(even);
+  });
+
+  test('松紧：用不了显卡时，拖着不动、松手才重画', async ({ page }) => {
+    await noClothGpu(page);
+    await prime(page, { tour: '1', clothLook: 'fabric' });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    const warp = card.getByRole('slider', { name: '经线松紧' });
+    await clothReady(page);
+    await expect(card.getByRole('img')).toHaveAttribute('data-renderer', 'cpu');
+    const even = (await clothPixels(page)).sum;
+    const move = (type: 'input' | 'change'): Promise<void> =>
+      warp.evaluate((el: HTMLInputElement, t) => {
+        el.value = '-4';
+        el.dispatchEvent(new Event(t, { bubbles: true }));
+      }, type);
+    await move('input');
+    await expect(warp).toHaveAttribute('aria-valuetext', '松 4 档');
+    await page.waitForTimeout(400);
+    await expect(card).not.toHaveAttribute('aria-busy', 'true');
+    expect((await clothPixels(page)).sum).toBe(even);
+    await move('change');
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).not.toBe(even);
+    await expect(card.getByRole('img')).toHaveAttribute('data-renderer', 'cpu');
+    await expect(card.getByRole('img')).toHaveAttribute('aria-label', /（经线松 4 档、纬线适中）/);
+    expect(await page.evaluate(() => window.localStorage.getItem('luo.clothTenseWarp'))).toBe('-4');
+  });
+
   test('光：存下的值不认识时退回从左上方照来', async ({ page }) => {
     await prime(page, {
       tour: '1',
@@ -1314,6 +1572,12 @@ test.describe('织成的布', () => {
     await expect(page.locator('#cloth').getByRole('img')).toHaveAttribute('data-renderer', 'gpu');
     await expect(page.locator('.cloth__status')).toHaveText('');
     expect((await clothPixels(page)).yarn).toBeGreaterThan(0.3);
+    // 一步一步收紧、换松紧接着走，也都在主线程照常进行。
+    const settled = (await clothPixels(page)).sum;
+    await page.locator('#cloth').getByRole('slider', { name: '纬线松紧' }).fill('4');
+    await clothReady(page);
+    await expect(page.locator('.cloth__status')).toHaveText('');
+    expect((await clothPixels(page)).sum).not.toBe(settled);
   });
 
   test('连点几下只留最后一次的结果', async ({ page }) => {

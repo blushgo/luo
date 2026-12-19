@@ -178,7 +178,8 @@ for (const [slug, colors, file] of [
 
 /**
  * 像真布的画法（纱线按受力后的位置；用显卡画）：素罗近看、起花远看、金线、宽花样各一张；
- * 再加一张不算受力的、一张把光挪到右下方压低了的；最后两张是用不了显卡时逐像素画的（素罗、金线）。
+ * 再加一张不算受力的、一张把光挪到右下方压低了的；两张是用不了显卡时逐像素画的（素罗、金线）；
+ * 最后两张把松紧调到两头：经线最紧纬线最松，和经线最松纬线最紧。截的都是纱收紧停下来之后的样子。
  */
 for (const [slug, zoom, file] of [
   ['si', 'near', 'fabric-sijing.png'],
@@ -190,6 +191,8 @@ for (const [slug, zoom, file] of [
   ['hua.juancao', 'far', 'fabric-hualuo-juancao-far.png'],
   ['si', 'near', 'fabric-sijing-cpu.png'],
   ['jin', 'near', 'fabric-zhijin-cpu.png'],
+  ['heng3', 'near', 'fabric-hengluo3-warp-taut.png'],
+  ['heng3', 'near', 'fabric-hengluo3-weft-taut.png'],
 ] as const) {
   test(`像真布 · 织成的布 · ${file}`, async ({ page }) => {
     const cpu = file.includes('-cpu');
@@ -200,6 +203,8 @@ for (const [slug, zoom, file] of [
       clothZoom: zoom,
       clothRelax: file.includes('ideal') ? '0' : '1',
       ...(file.includes('lowlight') ? { clothLightAz: '40', clothLightEl: '30' } : {}),
+      ...(file.includes('warp-taut') ? { clothTenseWarp: '4', clothTenseWeft: '-4' } : {}),
+      ...(file.includes('weft-taut') ? { clothTenseWarp: '-4', clothTenseWeft: '4' } : {}),
     });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);

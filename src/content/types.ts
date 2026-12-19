@@ -197,7 +197,8 @@ export interface Content {
     };
     /**
      * 画布的文字替代。motif 为空表示该组织没有花样可换；dye 是色织配色的描述（describe 的结果），
-     * 不是色织时为空；relaxed 表示纱线按受力后的位置画。
+     * 不是色织时为空；relaxed 表示纱线按受力后的位置画，tension 是这时经纬松紧的描述
+     * （tension.describe 的结果），都在设定值或不受力时为空。
      */
     figure: (
       weave: string,
@@ -206,8 +207,11 @@ export interface Content {
       fabric: boolean,
       dye: string | null,
       relaxed: boolean,
+      tension?: string | null,
     ) => string;
     loading: string;
+    /** 纱正从理想走法（或上一组松紧）一步步收紧时的提示。 */
+    settling: string;
     /** 画不出来时（后台线程和主线程都失败）的提示。 */
     failed: string;
     note: string;
@@ -220,6 +224,18 @@ export interface Content {
     relax: { off: string; on: string };
     /** 两种位置各自的说明，跟在 fabricNote 后面。 */
     relaxNote: { off: string; on: string };
+    /** 受力后经线、纬线各绷得多紧：两个滑块，往松、往紧各几档。 */
+    tension: {
+      /** 两个滑块的名字。 */
+      warp: string;
+      weft: string;
+      /** 第几档，读屏时念：0 是设定值，负的往松，正的往紧。 */
+      level: (n: number) => string;
+      /** 一句话说清松紧，用在画布的文字替代里；都在设定值时为空。 */
+      describe: (warp: number, weft: number) => string | null;
+      /** 松紧的说明，跟在 relaxNote 后面，只在受力后显示。 */
+      note: string;
+    };
     /** 像真布时的光：可以换方向、抬高压低。 */
     light: {
       /** 两个滑块的名字。 */

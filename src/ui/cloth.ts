@@ -1,12 +1,22 @@
 import type { Content } from '../content/types';
-import { MOTIF_WIDTH, motifWidth } from '../core';
+import { MOTIF_WIDTH, TENSION_STEPS, motifWidth } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
 import { DYE_COLORS, DYE_IDS, DYE_PATTERNS } from '../render/dyes';
 import type { Dye, DyeId, DyePattern } from '../render/dyes';
 import { buildMesh, cellPositions } from '../render/clothmesh';
 import type { ClothGL } from '../render/clothgl';
 import type { FabricLook, Light, SwatchColors } from '../render/swatch2d';
-import type { CellRequest, CellResponse, SwatchRequest, SwatchResponse } from '../render/swatchjob';
+import type {
+  CellRequest,
+  CellResponse,
+  FrameResponse,
+  JobRequest,
+  JobResponse,
+  RunRequest,
+  SwatchRequest,
+  SwatchResponse,
+  TensionLevels,
+} from '../render/swatchjob';
 import { h } from './dom';
 import { motifCopy } from './motif';
 import { load, save } from './storage';
@@ -51,6 +61,11 @@ const ELEVATION = { min: 25, max: 80 };
 const DRAFT_POINTS = 140_000;
 /** 色织刚打开时的配色：经线靛蓝、纬线本白，不排条格。 */
 const DYE: Dye = { warp: 'indigo', weft: 'white', pattern: 'plain' };
+/**
+ * 用显卡重画一帧纱超过这么久（毫秒），就算“画得慢”：收紧的过程不演了，直接要结果。
+ * 没有真显卡、浏览器拿 CPU 模拟的时候，大块的布一帧要一两秒。
+ */
+const SLOW_FRAME = 400;
 /** 画布像素上限，免得高分屏上一次算太久。 */
 const MAX_PIXELS = 1_100_000;
 
@@ -61,6 +76,8 @@ const MAX_PIXELS = 1_100_000;
  * 两条画法：
  * - 看结构，以及用不了 WebGL2 时的像真布：在后台线程里逐像素算好整张图（swatch2d），传回来贴上。
  * - 像真布：后台线程只算纱的位置，交给显卡画（clothgl）；位置到手之后，换光、换颜色、换远近都是当场重画一帧。
+ *   受力后的位置是一步一步算出来的：后台线程每算出新的一步，这边画一帧，看得见纱从理想走法慢慢收紧；
+ *   拖松紧滑块时从现在的位置接着算。系统设了“减少动效”时不演这个过程，直接要结果。
  */
 export class ClothCard {
   readonly el: HTMLElement;
@@ -82,6 +99,10 @@ export class ClothCard {
   private readonly lightNote = h('p', { class: 'cloth__note' });
   private readonly azimuthInput: HTMLInputElement;
   private readonly elevationInput: HTMLInputElement;
+  private readonly tensionPanel = h('div', { class: 'cloth__light' });
+  private readonly tensionNote = h('p', { class: 'cloth__note' });
+  private readonly warpInput: HTMLInputElement;
+  private readonly weftInput: HTMLInputElement;
   private readonly colorBtns = new Map<SwatchColors, HTMLButtonElement>();
   private look: Look;
   private zoom: Zoom;
@@ -89,6 +110,8 @@ export class ClothCard {
   private relax: boolean;
   private colors: SwatchColors;
   private dye: Dye;
+  /** 受力后经线、纬线各绷得多紧（档位，0 为设定值）。 */
+  private tension: TensionLevels;
   /** 像真布时光从哪里来。 */
   private light: Light;
   /** 正拖着光源：这时只画草稿，松手再照常画。 */
@@ -115,7 +138,22 @@ export class ClothCard {
   private gpuLoading = false;
   /** 显卡里现在放着哪个循环单元的纱（用请求的键表示），以及最近向后台线程要的是哪个。 */
   private cellHeld = '';
-  private cellAsked: CellRequest | null = null;
+  private cellAsked: CellRequest | RunRequest | null = null;
+  /** 显卡里那份位置是哪块布（组织、花样、大小）、按哪组松紧算的；理想走法时松紧为 null。 */
+  private heldCloth = '';
+  private heldTension: TensionLevels | null = null;
+  /** 正看着纱收紧的那一轮（用请求的键表示，就是 cellHeld）；没有则为空。 */
+  private running = '';
+  /** 已经向后台要了下一步的位置，还没回来。 */
+  private frameAsked = false;
+  /** 下一次要受力后的位置时，算过的也从头走一遍（刚切到“受力后”）。 */
+  private replay = false;
+  /** 系统设了“减少动效”：不演收紧的过程。 */
+  private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  /** 没有后台线程时，在主线程里顶替它的那一个。 */
+  private local: { handle(req: JobRequest): void } | null = null;
+  /** 最近一次用显卡重画纱（不只是换光）用了多久（毫秒）；还没画过为 0。 */
+  private heavy = 0;
   /** 已经约好下一帧用显卡重画。 */
   private frame = 0;
 
@@ -145,6 +183,26 @@ export class ClothCard {
       ...this.light,
       elevation: v,
     }));
+    this.tensionNote.textContent = c.tension.note;
+    this.tension = {
+      warp: within(load('clothTenseWarp'), -TENSION_STEPS, TENSION_STEPS) ?? 0,
+      weft: within(load('clothTenseWeft'), -TENSION_STEPS, TENSION_STEPS) ?? 0,
+    };
+    const tense = (label: string, which: keyof TensionLevels): HTMLInputElement =>
+      h('input', {
+        class: 'cloth__range',
+        type: 'range',
+        min: -TENSION_STEPS,
+        max: TENSION_STEPS,
+        step: 1,
+        'aria-label': label,
+        onInput: (e) =>
+          this.setTension({ [which]: Number((e.target as HTMLInputElement).value) }, false),
+        onChange: (e) =>
+          this.setTension({ [which]: Number((e.target as HTMLInputElement).value) }, true),
+      });
+    this.warpInput = tense(c.tension.warp, 'warp');
+    this.weftInput = tense(c.tension.weft, 'weft');
     this.look = load('clothLook') === 'fabric' ? 'fabric' : 'diagram';
     this.zoom = load('clothZoom') === 'far' ? 'far' : 'near';
     this.relax = load('clothRelax') !== '0';
@@ -220,9 +278,11 @@ export class ClothCard {
           ),
         ),
         this.dyePanel,
+        this.tensionPanel,
         this.lightPanel,
         this.note,
         this.relaxNote,
+        this.tensionNote,
         this.lightNote,
         this.dyeNote,
         this.figureNote,
@@ -269,6 +329,10 @@ export class ClothCard {
           (id) => this.setDye({ pattern: id }),
         ),
       ),
+    );
+    this.tensionPanel.append(
+      row(c.tension.warp, this.warpInput),
+      row(c.tension.weft, this.weftInput),
     );
     this.lightPanel.append(
       row(c.light.azimuth, this.azimuthInput),
@@ -324,11 +388,45 @@ export class ClothCard {
   }
 
   private setRelax(relax: boolean): void {
+    // 刚切到受力后：算过的也从理想走法再走一遍，让人看见纱是怎么收紧的。
+    if (relax && !this.relax) this.replay = true;
     this.relax = relax;
     save('clothRelax', relax ? '1' : '0');
     this.syncButtons();
     this.syncLabel();
     this.request();
+  }
+
+  /**
+   * 调经线、纬线的松紧。settle 为否表示还在拖，为真表示定下来了（记住）。
+   * 显卡画、又演得出过程的时候，拖到哪儿算到哪儿：纱从现在的位置接着动；否则松手才重算。
+   */
+  private setTension(change: Partial<TensionLevels>, settle: boolean): void {
+    this.tension = { ...this.tension, ...change };
+    this.syncTension();
+    this.syncLabel();
+    if (settle) {
+      save('clothTenseWarp', String(this.tension.warp));
+      save('clothTenseWeft', String(this.tension.weft));
+    }
+    if (!this.relaxed()) return;
+    const key = this.cellKey();
+    // 拖的时候已经照这个值开始算了：松手时不用再来一次。
+    if (this.cellHeld === key || this.cellAsked?.key === key) return;
+    if (this.gpu && this.lively() && this.visible) {
+      this.el.setAttribute('aria-busy', 'true');
+      clearTimeout(this.timer);
+      this.timer = 0;
+      this.send();
+    } else if (settle) this.request();
+  }
+
+  private syncTension(): void {
+    const c = this.t.cloth.tension;
+    this.warpInput.value = String(this.tension.warp);
+    this.warpInput.setAttribute('aria-valuetext', c.level(this.tension.warp));
+    this.weftInput.value = String(this.tension.weft);
+    this.weftInput.setAttribute('aria-valuetext', c.level(this.tension.weft));
   }
 
   /** 实际是否按受力后的位置画：只有像真布才算受力，看结构始终是动画里的理想走法。 */
@@ -433,6 +531,9 @@ export class ClothCard {
     this.note.textContent = fabric ? this.t.cloth.fabricNote : this.t.cloth.note;
     if (this.relaxGroup) this.relaxGroup.hidden = !fabric;
     this.relaxNote.hidden = !fabric;
+    this.tensionPanel.hidden = !this.relaxed();
+    this.tensionNote.hidden = !this.relaxed();
+    this.syncTension();
     this.lightPanel.hidden = !fabric;
     this.lightNote.hidden = !fabric;
     this.canvas.classList.toggle('cloth__canvas--light', fabric);
@@ -470,6 +571,7 @@ export class ClothCard {
           ? d.describe(d.names[this.dye.warp], d.names[this.dye.weft], this.dye.pattern)
           : null,
         this.relaxed(),
+        this.relaxed() ? this.t.cloth.tension.describe(this.tension.warp, this.tension.weft) : null,
       ),
     );
   }
@@ -554,6 +656,7 @@ export class ClothCard {
       this.scale,
       this.look,
       this.relaxed(),
+      ...(this.relaxed() ? [this.tension.warp, this.tension.weft] : []),
       this.zoom,
       colors,
       ...(dye ? [dye.warp, dye.weft, dye.pattern] : []),
@@ -576,6 +679,7 @@ export class ClothCard {
       pxWidth: pxW,
       pxHeight: pxH,
       relax: this.relaxed(),
+      ...(this.relaxed() ? { tension: this.tension } : {}),
       style: {
         scale: v.perUnit,
         thickness: THICKNESS[this.look],
@@ -589,14 +693,29 @@ export class ClothCard {
     };
     this.keys.set(req.id, key);
     this.pending = req;
+    this.post(req);
+  }
+
+  /** 交给后台线程；没有后台线程就在主线程算。 */
+  private post(req: JobRequest): void {
     const worker = this.ensureWorker();
     if (worker) worker.postMessage(req);
     else this.runLocal(req);
   }
 
-  /** 显卡里要放哪个循环单元的纱：组织、花样、受不受力。 */
+  /** 哪块布：组织、花样、花样大小。 */
+  private clothKey(): string {
+    return [this.weave, this.motif, this.scale].join(':');
+  }
+
+  /** 显卡里要放哪个循环单元的纱：哪块布、受不受力、受力时经纬各多紧。 */
   private cellKey(): string {
-    return [this.weave, this.motif, this.scale, this.relaxed()].join(':');
+    const relaxed = this.relaxed();
+    return [
+      this.clothKey(),
+      relaxed,
+      ...(relaxed ? [this.tension.warp, this.tension.weft] : []),
+    ].join(':');
   }
 
   /** 像真布、显卡可用、纱的位置也已经在显卡里：可以当场重画。 */
@@ -634,42 +753,83 @@ export class ClothCard {
     }
     const key = this.cellKey();
     if (this.cellAsked?.key === key) return;
-    const req: CellRequest = {
-      kind: 'cell',
+    const relaxed = this.relaxed();
+    const cloth = {
       key,
       weave: v.weave,
       motif: this.motif,
       scale: this.scale,
       thickness: THICKNESS.fabric,
-      relax: this.relaxed(),
+      tension: this.tension,
     };
+    // 受力后的位置一步一步要，看得见纱收紧；设了“减少动效”、画得慢、或者画理想走法时，一次要到结果。
+    const req: CellRequest | RunRequest =
+      relaxed && this.lively()
+        ? {
+            kind: 'run',
+            ...cloth,
+            // 画面上已经是这块布受力后的样子（只是松紧不同）：从那儿接着走。
+            from: this.heldCloth === this.clothKey() ? this.heldTension : null,
+            replay: this.replay,
+          }
+        : { kind: 'cell', ...cloth, relax: relaxed };
+    this.replay = false;
     this.cellAsked = req;
-    const worker = this.ensureWorker();
-    if (worker) worker.postMessage(req);
-    else this.runLocalCell(req);
+    // 先前那一轮作废（后台线程一次只算一轮）。
+    this.running = '';
+    this.frameAsked = false;
+    this.post(req);
   }
 
-  private runLocalCell(req: CellRequest): void {
-    import('../render/swatchjob')
-      .then((m) => this.receiveCell(m.cellRequest(req)))
-      .catch(() => {
-        if (this.cellAsked !== req) return;
-        this.cellAsked = null;
-        this.setBusy(false);
-        this.status.textContent = this.t.cloth.failed;
-      });
-  }
-
-  /** 纱的位置到了：交给显卡，然后画。 */
+  /** 纱的位置到了：交给显卡，然后画。live 时这只是开头，后面的一步一步要。 */
   private receiveCell(res: CellResponse): void {
-    if (res.key !== this.cellAsked?.key || !this.gpu) return;
+    const req = this.cellAsked;
+    if (res.key !== req?.key || !this.gpu) return;
     this.cellAsked = null;
-    this.gpu.setMesh(buildMesh(res.cell));
+    const cloth = [req.weave, req.motif, req.scale].join(':');
+    // 同一块布换了松紧接着走：纱还是那些纱，开头的位置就是画面上现在的样子，不用先重画一遍。
+    const onward = res.live && req.kind === 'run' && req.from !== null && this.heldCloth === cloth;
+    if (!onward) this.gpu.setMesh(buildMesh(res.cell));
     this.gpu.setPositions(cellPositions(res.cell));
     this.cellHeld = res.key;
+    this.heldCloth = cloth;
+    this.heldTension = req.kind === 'run' || req.relax ? req.tension : null;
+    this.running = res.live ? res.key : '';
+    this.frameAsked = false;
+    if (res.live) this.settling();
     // 等的时候又换了组织或画法：照现在的状态再来一次。
+    if (!this.visible || !this.canPaint()) this.request();
+    else if (onward && this.canvas.dataset.renderer === 'gpu') this.pull();
+    else this.schedulePaint();
+  }
+
+  /** 纱又收紧了一步：换上新的位置，画一帧。 */
+  private receiveFrame(res: FrameResponse): void {
+    if (res.key !== this.running || !this.gpu) return;
+    this.frameAsked = false;
+    this.gpu.setPositions(res.positions);
+    if (res.done) this.running = '';
+    // 这时不在视野里、或者换到了别的画法：先不画，回来时接着（见 request）。
     if (this.visible && this.canPaint()) this.schedulePaint();
-    else this.request();
+  }
+
+  /** 收紧的过程演不演：系统没设“减少动效”，这台设备画得也不慢。 */
+  private lively(): boolean {
+    return !this.still && !this.slow();
+  }
+
+  /** 状态栏写上“纱线正在收紧”（已经写着就不动它，免得读屏每一帧都念一遍）。 */
+  private settling(): void {
+    const text = this.t.cloth.settling;
+    if (this.status.textContent !== text) this.status.textContent = text;
+  }
+
+  /** 这一帧画完了：向后台要下一步的位置。 */
+  private pull(): void {
+    if (this.frameAsked || !this.running) return;
+    this.frameAsked = true;
+    // 画得慢就不要中途的了：让后台尽快算完，只回最后一帧。
+    this.post({ kind: 'frame', key: this.running, ...(this.slow() ? { rest: true } : {}) });
   }
 
   /** 约好下一帧用显卡重画（一帧里约几次也只画一次）。这一小会儿只标“正在画”，不出文字。 */
@@ -690,6 +850,7 @@ export class ClothCard {
       return;
     }
     let ok = false;
+    const began = performance.now();
     try {
       ok = gpu.draw({
         pxWidth: v.pxW,
@@ -711,6 +872,8 @@ export class ClothCard {
       // 显卡画不了了（上下文丢了）：以后都用逐像素的画法。
       this.gpu = null;
       this.cellHeld = '';
+      this.heldCloth = '';
+      this.running = '';
       this.request();
       return;
     }
@@ -722,16 +885,47 @@ export class ClothCard {
       this.canvas.width = v.pxW;
       this.canvas.height = v.pxH;
     }
+    // 贴过来这一下要等显卡把这一帧画完，所以到这里为止就是画这一帧实际用的时间。
     ctx.drawImage(gpu.canvas, 0, 0);
+    if (gpu.redrew) this.heavy = performance.now() - began;
     this.canvas.dataset.renderer = 'gpu';
-    this.setBusy(false);
+    // 纱还在收紧：这一帧只是中途，要下一步；走完了才算画完。
+    if (this.running) {
+      this.settling();
+      this.pull();
+    } else this.setBusy(false);
   }
 
-  /** 在主线程算：没有后台线程，或者后台线程出了错时用。 */
-  private runLocal(req: SwatchRequest): void {
+  /** 这台设备上重画一帧纱要很久：收紧的过程演不动，只要结果。 */
+  private slow(): boolean {
+    return this.heavy > SLOW_FRAME;
+  }
+
+  /** 在主线程算：没有后台线程，或者后台线程出了错时用。回信错开到下一个任务里，和后台线程一样。 */
+  private runLocal(req: JobRequest): void {
     import('../render/swatchjob')
-      .then((m) => this.receive(m.renderSwatchRequest(req)))
-      .catch(() => this.fail(req.id));
+      .then((m) => {
+        this.local ??= m.createJobServer(
+          (res) => void window.setTimeout(() => this.receiveJob(res), 0),
+        );
+        this.local.handle(req);
+      })
+      .catch(() => {
+        if (!('kind' in req)) this.fail(req.id);
+        else if (req.kind === 'frame' ? req.key === this.running : this.cellAsked === req) {
+          this.cellAsked = null;
+          this.running = '';
+          this.cellHeld = '';
+          this.setBusy(false);
+          this.status.textContent = this.t.cloth.failed;
+        }
+      });
+  }
+
+  private receiveJob(res: JobResponse): void {
+    if (!('kind' in res)) this.receive(res);
+    else if (res.kind === 'cell') this.receiveCell(res);
+    else this.receiveFrame(res);
   }
 
   /** 收到一次结果：只画最近一次请求的。 */
@@ -782,17 +976,22 @@ export class ClothCard {
         const worker = new Worker(new URL('../render/swatch.worker.ts', import.meta.url), {
           type: 'module',
         });
-        worker.onmessage = (e: MessageEvent<SwatchResponse | CellResponse>) => {
-          if ('kind' in e.data) this.receiveCell(e.data);
-          else this.receive(e.data);
-        };
+        worker.onmessage = (e: MessageEvent<JobResponse>) => this.receiveJob(e.data);
         const broken = (e: Event): void => {
           e.preventDefault();
           if (this.worker !== worker) return;
           worker.terminate();
           this.worker = null;
           if (this.pending) this.runLocal(this.pending);
-          if (this.cellAsked) this.runLocalCell(this.cellAsked);
+          if (this.cellAsked) this.runLocal(this.cellAsked);
+          else if (this.running) {
+            // 收紧到一半后台线程没了：在主线程从头再走这一轮。
+            this.running = '';
+            this.frameAsked = false;
+            this.cellHeld = '';
+            this.heldCloth = '';
+            this.request();
+          }
         };
         worker.onerror = broken;
         worker.onmessageerror = broken;

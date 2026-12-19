@@ -48,6 +48,13 @@ export interface ClothCell {
   yarns: CellYarn[];
 }
 
+/** 张力：地经、绞经、纬纱各自每一步往邻点中点靠的比例。 */
+export interface Tension {
+  ground: number;
+  doup: number;
+  weft: number;
+}
+
 /** 松弛的设定。都是无量纲的“每一步走多少”，不是量出来的物理量。 */
 export interface RelaxOptions {
   /** 纱线粗细相对模型的倍数：与画的时候一致，接触才对得上。 */
@@ -55,7 +62,7 @@ export interface RelaxOptions {
   /** 迭代多少步。 */
   iterations?: number;
   /** 张力：地经、绞经、纬纱各自往邻点中点靠的比例。绞经另有经轴和松经，设得松一些。 */
-  tension?: { ground: number; doup: number; weft: number };
+  tension?: Tension;
   /** 抗弯的比例。 */
   bending?: number;
   /** 拉回原位的比例。 */
@@ -71,6 +78,26 @@ export const RELAX_DEFAULTS = {
   memory: 0.004,
   momentum: 0.8,
 } as const;
+
+/** 松紧可以调几档：往松、往紧各这么多档，0 是设定值。 */
+export const TENSION_STEPS = 4;
+/** 最松是设定值的几成；最紧时经线、纬线各是设定值的几倍（再紧，每一步走得太猛，停不稳）。 */
+const SLACK = 0.5;
+const TAUT = { warp: 1.3, weft: 1.6 };
+
+/** 松紧的档位（−TENSION_STEPS … TENSION_STEPS 的整数，超出的按两头算）换成张力。经线的两种纱一起调。 */
+export function tensionAt(warp: number, weft: number): Tension {
+  const k = (level: number, taut: number): number => {
+    const v = Math.max(-1, Math.min(1, level / TENSION_STEPS));
+    return v < 0 ? 1 + v * (1 - SLACK) : 1 + v * (taut - 1);
+  };
+  const d = RELAX_DEFAULTS.tension;
+  return {
+    ground: d.ground * k(warp, TAUT.warp),
+    doup: d.doup * k(warp, TAUT.warp),
+    weft: d.weft * k(weft, TAUT.weft),
+  };
+}
 
 /** 节点间距（模型单位）：一般取细的；循环单元很大时放粗，节点总数不超过 NODE_BUDGET 太多。 */
 const DS_FINE = 0.06;
@@ -210,11 +237,44 @@ export interface RelaxResult {
   maxShift: number;
 }
 
+/** 一步一步走的松弛：每走一步都可以取出当时的位置（看着纱慢慢收紧时用）。 */
+export interface Relaxer {
+  /** 节点总数（各根纱的节点依次排下来）。 */
+  readonly nodes: number;
+  /** 这一轮一共要走几步。 */
+  readonly iterations: number;
+  /** 这一轮已经走了几步。 */
+  readonly step: number;
+  /** 这一轮走完了没有（走完时已经做过收尾）。 */
+  readonly done: boolean;
+  /** 走一步；走完最后一步时顺带收尾（只推开、不再拉）。返回这一轮走完了没有。 */
+  advance(): boolean;
+  /** 换一组张力，从现在的位置起重新走一轮（开头不带上一轮的惯性）。 */
+  retune(tension: Tension): void;
+  /**
+   * 现在各节点的位置：依次为 x、y、z，高度已换回模型的高度，顺序与循环单元里的纱、节点一致。
+   * 给了 out 就写进去（长度不少于 nodes × 3）。
+   */
+  positions(out?: Float32Array): Float32Array;
+  /** 现在的循环单元，以及几项用来检查的量。 */
+  result(): RelaxResult;
+}
+
 /**
  * 让一个循环单元里的纱松弛到大致平衡。不改传入的单元。
  * 内部把高度和半径都乘上 thickness 来算（画的时候就是这样放大的），结果再换回模型的高度。
  */
 export function relaxCell(cell: ClothCell, options: RelaxOptions): RelaxResult {
+  const relaxer = createRelaxer(cell, options);
+  while (!relaxer.advance());
+  return relaxer.result();
+}
+
+/**
+ * 同 relaxCell，但一步一步走：走完 iterations 步后的结果与 relaxCell 完全相同。不改传入的单元。
+ * 给了 start（同一个循环单元先前停下来的位置）就从那里出发；原位（记忆弹簧拉向的地方）仍是 cell。
+ */
+export function createRelaxer(cell: ClothCell, options: RelaxOptions, start?: ClothCell): Relaxer {
   const th = options.thickness;
   const iterations = options.iterations ?? RELAX_DEFAULTS.iterations;
   const tension = options.tension ?? RELAX_DEFAULTS.tension;
@@ -245,10 +305,13 @@ export function relaxCell(cell: ClothCell, options: RelaxOptions): RelaxResult {
     }
   });
   const home = Float64Array.from(pos);
+  if (start) {
+    let i = 0;
+    for (const y of start.yarns)
+      for (let j = 0; j < y.points.length && i < pos.length; j++, i++)
+        pos[i] = (y.points[j] as number) * (j % 3 === 1 ? th : 1);
+  }
   const radius = cell.yarns.map((y) => y.radius * th);
-  const pull = cell.yarns.map((y) =>
-    y.kind === 'weft' ? tension.weft : y.kind === 'doup' ? tension.doup : tension.ground,
-  );
 
   // —— 线段：相邻两个节点，首尾相接的纱多一段跨过边界的 ——
   const nSeg = cell.yarns.reduce((s, y) => s + y.points.length / 3 - (y.wrap ? 0 : 1), 0);
@@ -522,8 +585,17 @@ export function relaxCell(cell: ClothCell, options: RelaxOptions): RelaxResult {
   let residual = 0;
   let moved = 0;
   const pullOf = new Float64Array(total);
-  for (let i = 0; i < total; i++) pullOf[i] = pull[yarnOf[i] as number] as number;
-  for (let it = 0; it < iterations; it++) {
+  const setTension = (t: Tension): void => {
+    for (let i = 0; i < total; i++) {
+      const kind = (cell.yarns[yarnOf[i] as number] as CellYarn).kind;
+      pullOf[i] = kind === 'weft' ? t.weft : kind === 'doup' ? t.doup : t.ground;
+    }
+  };
+  setTension(tension);
+  let it = 0;
+  let done = false;
+
+  const iterate = (): void => {
     // 近邻表留了 MARGIN 的余量：两根纱各走不到一半余量，就不会漏掉新挨上的。
     if (moved > MARGIN / 2 || it === 0) {
       rebuild();
@@ -572,31 +644,69 @@ export function relaxCell(cell: ClothCell, options: RelaxOptions): RelaxResult {
     // 三个坐标各自的最大值合起来，不小于任何一个节点实际走的距离。
     moved += step * Math.SQRT2 * 1.3;
     residual = step;
-  }
-  // 最后只推开、不再拉，留下的穿插最少。
-  rebuild();
-  for (let k = 0; k < 4; k++) separate();
-  pin();
+  };
 
-  let maxShift = 0;
-  for (let i = 0; i < total; i++) {
-    const dx = (pos[i * 3] as number) - (home[i * 3] as number);
-    const dy = ((pos[i * 3 + 1] as number) - (home[i * 3 + 1] as number)) / th;
-    const dz = (pos[i * 3 + 2] as number) - (home[i * 3 + 2] as number);
-    maxShift = Math.max(maxShift, Math.hypot(dx, dy, dz));
-  }
-  const yarns = cell.yarns.map((y, yi) => {
-    const b = base[yi] as number;
-    const n = count[yi] as number;
-    const points = new Float32Array(n * 3);
-    for (let j = 0; j < n; j++) {
-      points[j * 3] = pos[(b + j) * 3] as number;
-      points[j * 3 + 1] = (pos[(b + j) * 3 + 1] as number) / th;
-      points[j * 3 + 2] = pos[(b + j) * 3 + 2] as number;
+  /** 收尾：只推开、不再拉，留下的穿插最少。 */
+  const finish = (): void => {
+    rebuild();
+    for (let k = 0; k < 4; k++) separate();
+    pin();
+  };
+
+  const positions = (out = new Float32Array(total * 3)): Float32Array => {
+    for (let i = 0; i < total; i++) {
+      out[i * 3] = pos[i * 3] as number;
+      out[i * 3 + 1] = (pos[i * 3 + 1] as number) / th;
+      out[i * 3 + 2] = pos[i * 3 + 2] as number;
     }
-    return { ...y, points };
-  });
-  return { cell: { ...cell, yarns }, residual, maxShift };
+    return out;
+  };
+
+  return {
+    nodes: total,
+    iterations,
+    get step() {
+      return it;
+    },
+    get done() {
+      return done;
+    },
+    advance() {
+      if (done) return true;
+      if (it < iterations) {
+        iterate();
+        it++;
+      }
+      if (it >= iterations) {
+        finish();
+        done = true;
+      }
+      return done;
+    },
+    retune(t) {
+      setTension(t);
+      it = 0;
+      done = false;
+      // 上一轮的位移不带进来；近邻表在第一步重建。
+      before.set(pos);
+    },
+    positions,
+    result() {
+      let maxShift = 0;
+      for (let i = 0; i < total; i++) {
+        const dx = (pos[i * 3] as number) - (home[i * 3] as number);
+        const dy = ((pos[i * 3 + 1] as number) - (home[i * 3 + 1] as number)) / th;
+        const dz = (pos[i * 3 + 2] as number) - (home[i * 3 + 2] as number);
+        maxShift = Math.max(maxShift, Math.hypot(dx, dy, dz));
+      }
+      const all = positions();
+      const yarns = cell.yarns.map((y, yi) => {
+        const b = (base[yi] as number) * 3;
+        return { ...y, points: all.slice(b, b + (count[yi] as number) * 3) };
+      });
+      return { cell: { ...cell, yarns }, residual, maxShift };
+    },
+  };
 }
 
 /** 纱伸出布样边界多少（便于裁切，也让边上的纱画得完整）。 */

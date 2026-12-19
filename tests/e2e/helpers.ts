@@ -174,3 +174,65 @@ export async function clothPixels(page: Page): Promise<{ sum: number; yarn: numb
     return { sum, yarn: yarn / (d.length / 4) };
   });
 }
+
+/** 布样画布某一刻的样子：像素的指纹（与 clothPixels 的 sum 同一种算法）、卡片是否标着“正在画”、状态栏的字。 */
+export interface ClothFrame {
+  sum: number;
+  busy: boolean;
+  status: string;
+}
+
+/**
+ * 开始盯着布样画布：每一帧看一眼，画面、“正在画”或状态栏的字变了就记一笔。
+ * 返回的函数停止记录并交回这些记录（第一笔是开始时的样子）。
+ */
+export async function watchCloth(page: Page): Promise<() => Promise<ClothFrame[]>> {
+  await page.evaluate(() => {
+    const card = document.querySelector('#cloth') as HTMLElement;
+    const canvas = card.querySelector<HTMLCanvasElement>('.cloth__canvas') as HTMLCanvasElement;
+    const frames: { sum: number; busy: boolean; status: string }[] = [];
+    const watch = { frames, timer: 0 };
+    const look = (): void => {
+      const d = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+      let sum = 0;
+      if (d)
+        for (let i = 0; i < d.length; i += 4)
+          sum =
+            (sum * 31 +
+              (d[i] as number) * 3 +
+              (d[i + 1] as number) * 5 +
+              (d[i + 2] as number) * 7) %
+            1_000_000_007;
+      const now = {
+        sum,
+        busy: card.hasAttribute('aria-busy'),
+        status: card.querySelector('.cloth__status')?.textContent ?? '',
+      };
+      const last = frames[frames.length - 1];
+      if (!last || last.sum !== now.sum || last.busy !== now.busy || last.status !== now.status)
+        frames.push(now);
+      watch.timer = requestAnimationFrame(look);
+    };
+    look();
+    (window as unknown as { __clothWatch: typeof watch }).__clothWatch = watch;
+  });
+  return () =>
+    page.evaluate(() => {
+      const watch = (window as unknown as { __clothWatch: { frames: ClothFrame[]; timer: number } })
+        .__clothWatch;
+      cancelAnimationFrame(watch.timer);
+      return watch.frames;
+    });
+}
+
+/**
+ * 让页面量出来的“显卡画一帧用了多久”不随机器快慢变：quick 时总是 0（收紧的过程一定演），
+ * 否则每量一次都像过了一秒（当作画得很慢，不演过程）。要在打开页面之前调用。
+ * 改的只是页面自己的钟（performance.now），后台线程的钟不动。
+ */
+export async function paintSpeed(page: Page, quick: boolean): Promise<void> {
+  await page.addInitScript((q) => {
+    let t = 0;
+    performance.now = () => (q ? 0 : (t += 1000));
+  }, quick);
+}

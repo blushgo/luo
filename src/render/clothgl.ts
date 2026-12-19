@@ -51,6 +51,8 @@ export class ClothGL {
   readonly canvas: HTMLCanvasElement;
   /** 上下文丢了：之后画不了，调用的一方改用 CPU 的画法。 */
   lost = false;
+  /** 最近一次 draw 有没有重做几何那一步（纱的位置或画面大小变了才重做；它比只换光费时得多）。 */
+  redrew = false;
   private readonly gl: WebGL2RenderingContext;
   private readonly top: Program;
   private readonly under: Program;
@@ -207,7 +209,8 @@ export class ClothGL {
       stride,
       tiles.count,
     ].join(':');
-    if (geometryKey !== this.geometryKey) {
+    this.redrew = geometryKey !== this.geometryKey;
+    if (this.redrew) {
       this.resizeGeometry(W, H);
       gl.viewport(0, 0, W, H);
       gl.enable(gl.DEPTH_TEST);

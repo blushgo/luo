@@ -4,8 +4,16 @@ export { buildLoom } from './loom';
 export { LOOP_SUBDIV, computeFrame, createFrame, gapOf, maxWeftRows, rowOffset } from './frame';
 export { buildSwatch, inFigure, swatchTile } from './swatch';
 export type { Swatch, SwatchFigure, SwatchYarn } from './swatch';
-export { RELAX_DEFAULTS, buildCell, relaxCell, tileCell } from './relax';
-export type { CellYarn, ClothCell, RelaxOptions, RelaxResult } from './relax';
+export {
+  RELAX_DEFAULTS,
+  TENSION_STEPS,
+  buildCell,
+  createRelaxer,
+  relaxCell,
+  tensionAt,
+  tileCell,
+} from './relax';
+export type { CellYarn, ClothCell, RelaxOptions, RelaxResult, Relaxer, Tension } from './relax';
 export { cellAt, endRadius, liftAt, rowXs, slotsOf, suppAt, validateWeave } from './pattern';
 export {
   STAGES,

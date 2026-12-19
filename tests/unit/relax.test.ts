@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  RELAX_DEFAULTS,
+  TENSION_STEPS,
   WEAVES,
   WEAVE_IDS,
   buildCell,
   buildLoom,
   buildSwatch,
+  createRelaxer,
   motifWidth,
   relaxCell,
   swatchTile,
+  tensionAt,
   tileCell,
 } from '../../src/core';
 import type { CellYarn, ClothCell, LoomModel, RelaxResult, WeaveId } from '../../src/core';
@@ -288,6 +292,208 @@ describe('纱线受力后的松弛', () => {
     for (const y of bare.cell.yarns)
       for (const v of y.points) expect(Number.isFinite(v)).toBe(true);
   });
+});
+
+/** 各根纱的节点接成一个数组（x、y、z 依次排）。 */
+function flat(cell: ClothCell): number[] {
+  return cell.yarns.flatMap((y) => Array.from(y.points));
+}
+
+/** 两组位置逐个坐标相差多少：最大的和平均的。 */
+function apart(a: ArrayLike<number>, b: ArrayLike<number>): { max: number; mean: number } {
+  let max = 0;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs((a[i] as number) - (b[i] as number));
+    max = Math.max(max, d);
+    sum += d;
+  }
+  return { max, mean: sum / a.length };
+}
+
+/** 这几种纱上下起伏多大：每根纱的高度相对自己平均高度的均方根，再取平均。 */
+function crimp(cell: ClothCell, kinds: readonly CellYarn['kind'][]): number {
+  const ys = cell.yarns.filter((y) => kinds.includes(y.kind));
+  let total = 0;
+  for (const y of ys) {
+    const n = y.points.length / 3;
+    let mean = 0;
+    for (let j = 0; j < n; j++) mean += (y.points[j * 3 + 1] as number) / n;
+    let sq = 0;
+    for (let j = 0; j < n; j++) sq += ((y.points[j * 3 + 1] as number) - mean) ** 2 / n;
+    total += Math.sqrt(sq);
+  }
+  return total / ys.length;
+}
+
+describe('一步一步走的松弛', () => {
+  it('一步一步走完，与一口气算完逐位相同；走到第几步、走完没有如实报告', () => {
+    const r = createRelaxer(ideal('sijing'), { thickness: TH });
+    expect(r.nodes).toBe(ideal('sijing').yarns.reduce((s, y) => s + y.points.length / 3, 0));
+    expect(r.iterations).toBe(RELAX_DEFAULTS.iterations);
+    expect(r.step).toBe(0);
+    expect(r.done).toBe(false);
+    let n = 0;
+    while (!r.advance()) {
+      n++;
+      expect(r.step).toBe(n);
+      expect(r.done).toBe(false);
+    }
+    expect(r.step).toBe(r.iterations);
+    expect(r.done).toBe(true);
+    const got = r.result();
+    const want = relaxed('sijing');
+    expect(flat(got.cell)).toEqual(flat(want.cell));
+    expect(got.residual).toBe(want.residual);
+    expect(got.maxShift).toBe(want.maxShift);
+    // 走完之后再走不动了。
+    expect(r.advance()).toBe(true);
+    expect(r.step).toBe(r.iterations);
+    expect(flat(r.result().cell)).toEqual(flat(want.cell));
+  });
+
+  it('还没走时就是理想走法；位置的顺序与循环单元里的纱、节点一致，可以写进已有的数组', () => {
+    const cell = ideal('hengluo3');
+    const r = createRelaxer(cell, { thickness: TH });
+    const start = r.positions();
+    expect(start.length).toBe(r.nodes * 3);
+    expect(apart(start, flat(cell)).max).toBeLessThan(1e-6);
+    for (let i = 0; i < 9; i++) r.advance();
+    const out = new Float32Array(r.nodes * 3);
+    expect(r.positions(out)).toBe(out);
+    expect(Array.from(out)).toEqual(flat(r.result().cell));
+    expect(apart(out, start).max).toBeGreaterThan(0.01);
+  });
+
+  it('中途每一步的位置都有限，而且越走离停下来的位置越近', () => {
+    const r = createRelaxer(ideal('hengluo3'), { thickness: TH });
+    const end = flat(relaxed('hengluo3').cell);
+    const gaps: number[] = [];
+    for (let i = 1; i <= 45; i++) {
+      r.advance();
+      const p = r.positions();
+      for (const v of p) expect(Number.isFinite(v)).toBe(true);
+      if (i % 15 === 0) gaps.push(apart(p, end).mean);
+    }
+    expect(gaps[1]).toBeLessThan(gaps[0] as number);
+    expect(gaps[2]).toBeLessThan(gaps[1] as number);
+    expect(gaps[2]).toBeLessThan(0.002);
+  });
+
+  it('换了松紧接着走：重新走一轮，停下来的位置与直接按新松紧算的相差很小', () => {
+    const cell = ideal('hengluo3');
+    const tight = tensionAt(TENSION_STEPS, -TENSION_STEPS);
+    const r = createRelaxer(cell, { thickness: TH });
+    while (!r.advance());
+    const before = r.positions();
+    r.retune(tight);
+    expect(r.step).toBe(0);
+    expect(r.done).toBe(false);
+    // 换松紧本身不动位置。
+    expect(Array.from(r.positions())).toEqual(Array.from(before));
+    while (!r.advance());
+    const direct = relaxCell(cell, { thickness: TH, tension: tight });
+    const gap = apart(r.positions(), flat(direct.cell));
+    expect(gap.max).toBeLessThan(0.04);
+    expect(gap.mean).toBeLessThan(0.008);
+    // 确实动了：和原来那组松紧停下来的位置不一样。
+    expect(apart(r.positions(), before).max).toBeGreaterThan(0.02);
+    expect(r.result().residual).toBeLessThan(0.003);
+  });
+
+  it('从先前停下来的位置出发：开头就是那个位置，原位仍是理想走法', () => {
+    const cell = ideal('gauze');
+    const settled = relaxed('gauze');
+    const r = createRelaxer(cell, { thickness: TH }, settled.cell);
+    expect(apart(r.positions(), flat(settled.cell)).max).toBeLessThan(1e-6);
+    // 离原位（理想走法）的距离照旧，不是 0。
+    expect(r.result().maxShift).toBeCloseTo(settled.maxShift, 5);
+    while (!r.advance());
+    // 已经停稳的再走一轮，几乎不动。
+    expect(apart(r.positions(), flat(settled.cell)).max).toBeLessThan(0.02);
+    for (const v of r.positions()) expect(Number.isFinite(v)).toBe(true);
+  });
+});
+
+describe('松紧的档位', () => {
+  it('0 档就是设定值；越紧张力越大；经线的两种纱一起调，不动纬线；超出两头的按两头算', () => {
+    expect(tensionAt(0, 0)).toEqual(RELAX_DEFAULTS.tension);
+    for (let v = -TENSION_STEPS; v < TENSION_STEPS; v++) {
+      const a = tensionAt(v, v);
+      const b = tensionAt(v + 1, v + 1);
+      expect(b.ground).toBeGreaterThan(a.ground);
+      expect(b.doup).toBeGreaterThan(a.doup);
+      expect(b.weft).toBeGreaterThan(a.weft);
+      // 绞经始终比地经松，比例不变。
+      expect(a.doup / a.ground).toBeCloseTo(
+        RELAX_DEFAULTS.tension.doup / RELAX_DEFAULTS.tension.ground,
+        10,
+      );
+    }
+    expect(tensionAt(3, 0).weft).toBe(RELAX_DEFAULTS.tension.weft);
+    expect(tensionAt(0, -2).ground).toBe(RELAX_DEFAULTS.tension.ground);
+    expect(tensionAt(99, -99)).toEqual(tensionAt(TENSION_STEPS, -TENSION_STEPS));
+  });
+
+  it('最松是设定值的一半；最紧也在每一步稳得住的范围里', () => {
+    const slack = tensionAt(-TENSION_STEPS, -TENSION_STEPS);
+    expect(slack.ground).toBeCloseTo(RELAX_DEFAULTS.tension.ground / 2, 10);
+    expect(slack.weft).toBeCloseTo(RELAX_DEFAULTS.tension.weft / 2, 10);
+    const taut = tensionAt(TENSION_STEPS, TENSION_STEPS);
+    // 不带惯性的那几步里，张力加抗弯每一步的放大倍数不能超过 2：4T + 16 × 抗弯 < 2。
+    for (const t of [taut.ground, taut.doup, taut.weft])
+      expect(4 * t + 16 * RELAX_DEFAULTS.bending).toBeLessThan(2);
+  });
+
+  const CORNERS = [
+    [-TENSION_STEPS, -TENSION_STEPS],
+    [-TENSION_STEPS, TENSION_STEPS],
+    [TENSION_STEPS, -TENSION_STEPS],
+    [TENSION_STEPS, TENSION_STEPS],
+  ] as const;
+
+  it.each(WEAVE_IDS)('%s：松紧调到四个角上都算得稳（有限、停得住、纱没有跑远）', (id) => {
+    for (const [warp, weft] of CORNERS) {
+      const r = relaxCell(ideal(id), { thickness: TH, tension: tensionAt(warp, weft) });
+      for (const y of r.cell.yarns) for (const v of y.points) expect(Number.isFinite(v)).toBe(true);
+      // 比设定值那一档放宽一倍：最后一步要是正赶上重建近邻表，新挨上的纱会被多推开一点。
+      expect(r.residual, `${warp}/${weft}`).toBeLessThan(0.006);
+      expect(r.maxShift, `${warp}/${weft}`).toBeLessThan(0.3);
+    }
+  });
+
+  it.each(SMALL)('%s：四个角上纱与纱都不穿插，谁压谁没有变', (id) => {
+    const a = ideal(id);
+    for (const [warp, weft] of CORNERS) {
+      const b = relaxCell(a, { thickness: TH, tension: tensionAt(warp, weft) }).cell;
+      expect(clearance(b), `${warp}/${weft}`).toBeGreaterThan(0.9);
+      for (let i = 0; i < a.yarns.length; i++) {
+        for (let j = i + 1; j < a.yarns.length; j++) {
+          const was = order(a, a.yarns[i] as CellYarn, a.yarns[j] as CellYarn);
+          const now = was === 0 ? 0 : order(b, b.yarns[i] as CellYarn, b.yarns[j] as CellYarn);
+          if (now !== 0) expect(now, `${warp}/${weft}: ${i} × ${j}`).toBe(was);
+        }
+      }
+    }
+  });
+
+  it.each(['gauze', 'hengluo3', 'sijing'] as const)(
+    '%s：哪一组绷得紧哪一组就平，另一组起伏得多',
+    (id) => {
+      const cell = ideal(id);
+      const of = (warp: number, weft: number): ClothCell =>
+        relaxCell(cell, { thickness: TH, tension: tensionAt(warp, weft) }).cell;
+      const warpTight = of(TENSION_STEPS, -TENSION_STEPS);
+      const weftTight = of(-TENSION_STEPS, TENSION_STEPS);
+      const warps = ['ground', 'doup'] as const;
+      expect(crimp(warpTight, warps)).toBeLessThan(crimp(weftTight, warps) * 0.8);
+      expect(crimp(warpTight, ['weft'])).toBeGreaterThan(crimp(weftTight, ['weft']) * 1.25);
+      // 设定值夹在两头之间。
+      const even = relaxed(id).cell;
+      expect(crimp(even, warps)).toBeGreaterThan(crimp(warpTight, warps));
+      expect(crimp(even, warps)).toBeLessThan(crimp(weftTight, warps));
+    },
+  );
 });
 
 describe('松弛后的布样', () => {

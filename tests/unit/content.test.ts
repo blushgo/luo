@@ -194,6 +194,47 @@ describe('文案', () => {
     }
   });
 
+  it('松紧：两个滑块有名字，每一档有说法；说明写明是模型里的设定、不对应量得出的张力；文字替代带上松紧', () => {
+    const c = zhCN.cloth;
+    const t = c.tension;
+    expect(t.warp).toBe('经线松紧');
+    expect(t.weft).toBe('纬线松紧');
+    expect(t.level(0)).toBe('适中');
+    expect(new Set([-4, -3, -2, -1, 0, 1, 2, 3, 4].map((n) => t.level(n))).size).toBe(9);
+    for (const n of [1, 2, 3, 4]) {
+      expect(t.level(n)).toContain('紧');
+      expect(t.level(n)).toContain(String(n));
+      expect(t.level(-n)).toContain('松');
+      expect(t.level(-n)).toContain(String(n));
+      expect(t.level(-n)).not.toContain('-');
+    }
+    expect(t.describe(0, 0)).toBeNull();
+    expect(t.describe(2, -3)).toBe(`经线${t.level(2)}、纬线${t.level(-3)}`);
+    expect(t.describe(0, 1)).toContain('经线适中');
+    for (const part of [
+      '模型',
+      '设定',
+      '不对应',
+      '量得出的张力',
+      '减少动效',
+      '一步步收紧',
+      '计算一步步逼近平衡的中间结果',
+      '不是真实的布绷紧时的运动',
+    ])
+      expect(t.note).toContain(part);
+    expect(c.settling).toContain('收紧');
+    expect(c.settling).not.toBe(c.loading);
+    const plain = c.figure('横罗·三梭', null, false, true, null, true, null);
+    const tuned = c.figure('横罗·三梭', null, false, true, null, true, t.describe(4, -4));
+    expect(c.figure('横罗·三梭', null, false, true, null, true)).toBe(plain);
+    expect(tuned).not.toBe(plain);
+    expect(tuned).toContain('经线紧 4 档、纬线松 4 档');
+    // 不受力时不提松紧。
+    expect(c.figure('横罗·三梭', null, false, true, null, false, t.describe(4, -4))).not.toContain(
+      '档',
+    );
+  });
+
   it('不出现无法核实的绝对化说法', () => {
     const all = strings(zhCN).join('\n');
     for (const word of ['唯一', '最早', '最古老', '最先', '第一个', '绝无仅有', '失传']) {
