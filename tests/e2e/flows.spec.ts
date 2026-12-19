@@ -1,5 +1,15 @@
 import { expect, test } from '@playwright/test';
-import { clothMarked, clothPixels, clothReady, open, prime, seek, settle, state } from './helpers';
+import {
+  clothMarked,
+  clothPixels,
+  clothReady,
+  clothTone,
+  open,
+  prime,
+  seek,
+  settle,
+  state,
+} from './helpers';
 
 test.describe('基本流程', () => {
   test.beforeEach(async ({ page }) => {
@@ -912,6 +922,140 @@ test.describe('织成的布', () => {
     await clothReady(page);
     await expect(canvas).toHaveAttribute('aria-label', /花罗（菱纹）.*纱线按受力后的位置画，远看/);
     expect((await clothPixels(page)).yarn).toBeGreaterThan(0.3);
+  });
+
+  test('光：像真布才有两个滑块；换方向后重画，色织时亮起来的换成另一组纱；位置记住；鼠标在布面上按住拖也能移动光源', async ({
+    page,
+    isMobile,
+  }) => {
+    await prime(page, { tour: '1', clothColors: 'dyed', clothWarp: 'indigo', clothWeft: 'red' });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    const az = card.getByRole('slider', { name: '光的方向' });
+    const el = card.getByRole('slider', { name: '光的高低' });
+    const stored = () =>
+      page.evaluate(() => [
+        localStorage.getItem('luo.clothLightAz'),
+        localStorage.getItem('luo.clothLightEl'),
+      ]);
+    /** 在画布上按住，从正中拖到横向 fx、纵向 fy 处（按画布宽高的比例），不松手。 */
+    const dragTo = async (fx: number, fy: number): Promise<void> => {
+      await canvas.scrollIntoViewIfNeeded();
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error('没有画布');
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy, { steps: 4 });
+    };
+    await clothReady(page);
+    // 看结构：没有光可调，在布面上拖也没有反应。
+    await expect(az).toBeHidden();
+    await expect(el).toBeHidden();
+    await expect(card.getByText('光：用这两个滑块')).toBeHidden();
+    const diagram = await clothPixels(page);
+    await dragTo(0.9, 0.5);
+    await page.mouse.up();
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(diagram.sum);
+    expect(await stored()).toEqual([null, null]);
+
+    await card.getByRole('button', { name: '像真布', exact: true }).click();
+    await clothReady(page);
+    await expect(card.getByText('光：用这两个滑块')).toBeVisible();
+    await expect(az).toHaveValue('230');
+    await expect(az).toHaveAttribute('aria-valuetext', '从左上方照来');
+    await expect(el).toHaveValue('45');
+    await expect(el).toHaveAttribute('aria-valuetext', '抬高 45 度');
+    const start = await clothPixels(page);
+
+    // 丝顺着纱反光：光从左边来，蓝的经线亮；光从上边来，红的纬线亮，布面偏红。
+    await el.fill('35');
+    await az.fill('180');
+    await expect(az).toHaveAttribute('aria-valuetext', '从左边照来');
+    await expect(el).toHaveAttribute('aria-valuetext', '抬高 35 度');
+    await clothReady(page);
+    const left = await clothTone(page);
+    expect((await clothPixels(page)).sum).not.toBe(start.sum);
+    await az.fill('270');
+    await expect(az).toHaveAttribute('aria-valuetext', '从上方照来');
+    await clothReady(page);
+    const above = await clothTone(page);
+    expect(above.r - above.b).toBeGreaterThan(left.r - left.b + 3);
+    const aboveSum = (await clothPixels(page)).sum;
+
+    // 记住；刷新后画出来的一样。
+    expect(await stored()).toEqual(['270', '35']);
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(az).toHaveValue('270');
+    await expect(el).toHaveValue('35');
+    expect((await clothPixels(page)).sum).toBe(aboveSum);
+
+    // 键盘：方向键一下挪 5 度。
+    await az.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(az).toHaveValue('265');
+    await clothReady(page);
+    expect(await stored()).toEqual(['265', '35']);
+    expect((await clothPixels(page)).sum).not.toBe(aboveSum);
+
+    // 鼠标按住拖：指针在画面右边，光就从右边来；离中心越远，光压得越低。松手后记住。
+    await dragTo(0.9, 0.5);
+    await expect(az).toHaveAttribute('aria-valuetext', '从右边照来');
+    await expect(az).toHaveValue('0');
+    await expect(el).toHaveValue('35');
+    await page.mouse.up();
+    await clothReady(page);
+    const [azStored, elStored] = await stored();
+    expect(azStored).toBe('0');
+    expect(Number(elStored)).toBeGreaterThanOrEqual(34);
+    expect(Number(elStored)).toBeLessThanOrEqual(38);
+    const right = await clothTone(page);
+    // 光从右边来和从左边来一样，是经线亮。
+    expect(above.r - above.b).toBeGreaterThan(right.r - right.b + 3);
+    // 拖的时候画的是草稿，松手后是照常画的：刷新后从头画出来的和它一样。
+    const dragged = (await clothPixels(page)).sum;
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(dragged);
+
+    // 手指在布面上点、划不移动光源（留给页面滚动）；触屏用滑块。
+    if (isMobile) {
+      await canvas.tap({ position: { x: 12, y: 12 } });
+      await clothReady(page);
+      expect(await stored()).toEqual([azStored, elStored]);
+      expect((await clothPixels(page)).sum).toBe(dragged);
+    }
+  });
+
+  test('光：存下的值不认识时退回从左上方照来', async ({ page }) => {
+    await prime(page, {
+      tour: '1',
+      clothLook: 'fabric',
+      clothLightAz: '左边',
+      clothLightEl: '999',
+    });
+    await open(page, '#si-top');
+    const card = page.locator('#cloth');
+    await clothReady(page);
+    await expect(card.getByRole('slider', { name: '光的方向' })).toHaveValue('230');
+    await expect(card.getByRole('slider', { name: '光的高低' })).toHaveValue('45');
+    const fallback = (await clothPixels(page)).sum;
+    await page.evaluate(() => {
+      localStorage.removeItem('luo.clothLightAz');
+      localStorage.removeItem('luo.clothLightEl');
+    });
+    await page.addInitScript(() => {
+      localStorage.removeItem('luo.clothLightAz');
+      localStorage.removeItem('luo.clothLightEl');
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(fallback);
   });
 
   test('色织：选经线、纬线的颜色和排法，布跟着重画、文字替代跟着变；像真布也能用；选择记住', async ({

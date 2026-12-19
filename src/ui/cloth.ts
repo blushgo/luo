@@ -3,7 +3,7 @@ import { MOTIF_WIDTH, motifWidth } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
 import { DYE_COLORS, DYE_IDS, DYE_PATTERNS } from '../render/dyes';
 import type { Dye, DyeId, DyePattern } from '../render/dyes';
-import type { FabricLook, SwatchColors } from '../render/swatch2d';
+import type { FabricLook, Light, SwatchColors } from '../render/swatch2d';
 import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
 import { h } from './dom';
 import { motifCopy } from './motif';
@@ -32,7 +32,21 @@ const BACKING: Record<Look, number> = { diagram: 0x2a2622, fabric: 0x56657a };
 /** 像真布又是色织时，衬底换成不偏色的灰：蓝灰色的底会和蓝、绿、紫的纱混在一起。 */
 const BACKING_DYED_FABRIC = 0x6e6b66;
 /** 像真布的画法参数：凭观感调的，不是量出来的。 */
-const FABRIC: FabricLook = { sheen: 0.22, shadow: 0.5, lift: 0.25, uneven: 1 };
+const FABRIC: FabricLook = {
+  sheen: 0.6,
+  shadow: 0.5,
+  lift: 0.25,
+  uneven: 1,
+  filaments: 9,
+  translucency: 0.6,
+  drape: 0.7,
+};
+/** 光刚打开时从左上方斜着照下来，与“看结构”一致。 */
+const LIGHT: Light = { azimuth: 230, elevation: 45 };
+/** 光能抬多高、压多低（度）：再低，影子拖得太长，布面大片发黑。 */
+const ELEVATION = { min: 25, max: 80 };
+/** 拖着光源走的时候先画草稿：隔几个像素算一个，总共大约算这么多个点。 */
+const DRAFT_POINTS = 140_000;
 /** 色织刚打开时的配色：经线靛蓝、纬线本白，不排条格。 */
 const DYE: Dye = { warp: 'indigo', weft: 'white', pattern: 'plain' };
 /** 画布像素上限，免得高分屏上一次算太久。 */
@@ -58,6 +72,10 @@ export class ClothCard {
   private readonly relaxBtns = new Map<Relax, HTMLButtonElement>();
   private relaxGroup: HTMLElement | null = null;
   private readonly relaxNote = h('p', { class: 'cloth__note' });
+  private readonly lightPanel = h('div', { class: 'cloth__light' });
+  private readonly lightNote = h('p', { class: 'cloth__note' });
+  private readonly azimuthInput: HTMLInputElement;
+  private readonly elevationInput: HTMLInputElement;
   private readonly colorBtns = new Map<SwatchColors, HTMLButtonElement>();
   private look: Look;
   private zoom: Zoom;
@@ -65,6 +83,12 @@ export class ClothCard {
   private relax: boolean;
   private colors: SwatchColors;
   private dye: Dye;
+  /** 像真布时光从哪里来。 */
+  private light: Light;
+  /** 正拖着光源：这时只画草稿，松手再照常画。 */
+  private drafting = false;
+  /** 上一张草稿还没画完时光又动了：等它回来再画下一张。 */
+  private queued = false;
   private weave: WeaveId | null = null;
   private motif: Motif | null = null;
   private scale: MotifScale = 1;
@@ -85,6 +109,28 @@ export class ClothCard {
     const c = t.cloth;
     this.figureNote.textContent = c.figureNote;
     this.dyeNote.textContent = c.dye.note;
+    this.lightNote.textContent = c.light.note;
+    this.light = {
+      azimuth: within(load('clothLightAz'), 0, 359) ?? LIGHT.azimuth,
+      elevation: within(load('clothLightEl'), ELEVATION.min, ELEVATION.max) ?? LIGHT.elevation,
+    };
+    const range = (label: string, min: number, max: number, pick: (v: number) => Light) =>
+      h('input', {
+        class: 'cloth__range',
+        type: 'range',
+        min,
+        max,
+        step: 5,
+        'aria-label': label,
+        // 拖着的时候只画草稿，松手（或按一下方向键）再照常画。
+        onInput: (e) => this.setLight(pick(Number((e.target as HTMLInputElement).value)), false),
+        onChange: (e) => this.setLight(pick(Number((e.target as HTMLInputElement).value)), true),
+      });
+    this.azimuthInput = range(c.light.azimuth, 0, 355, (v) => ({ ...this.light, azimuth: v }));
+    this.elevationInput = range(c.light.elevation, ELEVATION.min, ELEVATION.max, (v) => ({
+      ...this.light,
+      elevation: v,
+    }));
     this.look = load('clothLook') === 'fabric' ? 'fabric' : 'diagram';
     this.zoom = load('clothZoom') === 'far' ? 'far' : 'near';
     this.relax = load('clothRelax') !== '0';
@@ -160,8 +206,10 @@ export class ClothCard {
           ),
         ),
         this.dyePanel,
+        this.lightPanel,
         this.note,
         this.relaxNote,
+        this.lightNote,
         this.dyeNote,
         this.figureNote,
       ),
@@ -208,6 +256,18 @@ export class ClothCard {
         ),
       ),
     );
+    this.lightPanel.append(
+      row(c.light.azimuth, this.azimuthInput),
+      row(c.light.elevation, this.elevationInput),
+    );
+    this.canvas.addEventListener('pointerdown', (e) => this.dragLight(e));
+    this.canvas.addEventListener('pointermove', (e) => this.dragLight(e));
+    for (const type of ['pointerup', 'pointercancel'] as const)
+      this.canvas.addEventListener(type, (e) => this.dragLight(e));
+    // 拖到一半指针被别处收走（没有等到松手）：就按现在的位置定下来，免得一直停在草稿上。
+    this.canvas.addEventListener('lostpointercapture', () => {
+      if (this.drafting) this.setLight(this.light, true);
+    });
     this.syncButtons();
     new IntersectionObserver(
       (entries) => {
@@ -281,6 +341,63 @@ export class ClothCard {
   }
 
   /**
+   * 移动光源。settle 为否表示还在拖：先画一张草稿；为真表示定下来了：记住，照常画。
+   */
+  private setLight(light: Light, settle: boolean): void {
+    this.light = light;
+    this.syncLight();
+    if (settle) {
+      save('clothLightAz', String(light.azimuth));
+      save('clothLightEl', String(light.elevation));
+      this.drafting = false;
+      this.request();
+      return;
+    }
+    this.drafting = true;
+    // 一次只画一张草稿：上一张（或一次完整的绘制）还没回来，就等它回来再画。
+    if (this.seq !== this.done) this.queued = true;
+    else if (this.visible) this.send();
+  }
+
+  /**
+   * 在布面上按住拖：指针在哪，灯就在哪一边；离画面中心越远，灯压得越低。
+   * 只认鼠标和笔：手指在布面上划要留给页面滚动，触屏用滑块。
+   */
+  private dragLight(e: PointerEvent): void {
+    if (this.look !== 'fabric' || e.pointerType === 'touch') return;
+    if (e.type === 'pointerdown') {
+      if (e.button !== 0) return;
+      // 拖的时候不要顺带选中页面上的字。
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+    } else if (!this.canvas.hasPointerCapture(e.pointerId)) return;
+    const box = this.canvas.getBoundingClientRect();
+    const dx = e.clientX - (box.left + box.width / 2);
+    const dy = e.clientY - (box.top + box.height / 2);
+    const far = Math.min(1, Math.hypot(dx / (box.width / 2), dy / (box.height / 2)));
+    const done = e.type === 'pointerup' || e.type === 'pointercancel';
+    if (done) this.canvas.releasePointerCapture(e.pointerId);
+    this.setLight(
+      {
+        azimuth: (Math.round((Math.atan2(dy, dx) * 180) / Math.PI) + 360) % 360,
+        elevation: Math.round(ELEVATION.max - far * (ELEVATION.max - ELEVATION.min)),
+      },
+      done,
+    );
+  }
+
+  private syncLight(): void {
+    const c = this.t.cloth.light;
+    this.azimuthInput.value = String(this.light.azimuth);
+    this.azimuthInput.setAttribute(
+      'aria-valuetext',
+      c.directions[Math.round(this.light.azimuth / 45) % 8] as string,
+    );
+    this.elevationInput.value = String(this.light.elevation);
+    this.elevationInput.setAttribute('aria-valuetext', c.degrees(this.light.elevation));
+  }
+
+  /**
    * 实际用的配色：像真布时只有本色和色织（分色、标出花部是看结构用的标注）；
    * 选了“标出花部”而这种组织没有花样时，也按本色画。选择仍然记着。
    */
@@ -297,6 +414,10 @@ export class ClothCard {
     this.note.textContent = fabric ? this.t.cloth.fabricNote : this.t.cloth.note;
     if (this.relaxGroup) this.relaxGroup.hidden = !fabric;
     this.relaxNote.hidden = !fabric;
+    this.lightPanel.hidden = !fabric;
+    this.lightNote.hidden = !fabric;
+    this.canvas.classList.toggle('cloth__canvas--light', fabric);
+    this.syncLight();
     this.relaxNote.textContent = this.t.cloth.relaxNote[this.relax ? 'on' : 'off'];
     for (const [k, b] of this.relaxBtns)
       b.setAttribute('aria-pressed', String((k === 'on') === this.relax));
@@ -368,6 +489,12 @@ export class ClothCard {
     const width = FIELD[this.look][this.zoom] * (this.zoom === 'far' ? Math.min(span, 2) : 1);
     const colors = this.shownColors();
     const dye = colors === 'dyed' ? this.dye : null;
+    const fabric = this.look === 'fabric';
+    // 草稿：隔几个像素算一个。只有像真布才有光可拖。
+    const step =
+      fabric && this.drafting
+        ? Math.max(2, Math.ceil(Math.sqrt((pxW * pxH) / DRAFT_POINTS)))
+        : null;
     const key = [
       this.weave,
       this.motif,
@@ -377,6 +504,7 @@ export class ClothCard {
       this.zoom,
       colors,
       ...(dye ? [dye.warp, dye.weft, dye.pattern] : []),
+      ...(fabric ? [this.light.azimuth, this.light.elevation, step] : []),
       pxW,
       pxH,
     ].join(':');
@@ -403,9 +531,10 @@ export class ClothCard {
         backing: dye && this.look === 'fabric' ? BACKING_DYED_FABRIC : BACKING[this.look],
         // 每个模型单位像素少（远看、普通屏）时多取样，纱的边缘才不起锯齿；像真布远看时纱只有两三个像素粗，取 3 样。
         samples: perUnit >= 60 ? 1 : this.look === 'fabric' && perUnit < 24 ? 3 : 2,
-        ...(this.look === 'fabric' ? { fabric: FABRIC } : {}),
+        ...(fabric ? { fabric: { ...FABRIC, light: this.light } } : {}),
         ...(dye ? { dye } : {}),
       },
+      ...(step ? { step } : {}),
     };
     this.keys.set(req.id, key);
     this.pending = req;
@@ -435,6 +564,11 @@ export class ClothCard {
     this.drawn = key;
     this.done = res.id;
     this.setBusy(false);
+    // 画这一张的时候光又动了：接着画下一张草稿。
+    if (this.queued) {
+      this.queued = false;
+      if (this.drafting) this.send();
+    }
   }
 
   /** 这一次没画出来：不再显示“正在画”，说明一下；下一次请求照常重试。 */
@@ -444,6 +578,7 @@ export class ClothCard {
     this.pending = null;
     this.drawn = '';
     this.done = id;
+    this.queued = false;
     this.setBusy(false);
     this.status.textContent = this.t.cloth.failed;
   }
@@ -481,6 +616,12 @@ export class ClothCard {
 /** 存下来的字符串是不是这几个值之一。 */
 function oneOf<T extends string>(ids: readonly T[], value: string | null): T | null {
   return ids.find((id) => id === value) ?? null;
+}
+
+/** 存下来的字符串是不是 [min, max] 里的整数。 */
+function within(value: string | null, min: number, max: number): number | null {
+  const n = value === null || value === '' ? NaN : Number(value);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
 }
 
 /** 颜色按钮前面的小色块（纯装饰）。 */

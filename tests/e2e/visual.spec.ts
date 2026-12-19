@@ -5,7 +5,7 @@ import type { Stage } from './helpers';
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 8 种花样的俯视布面，
  * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），放大花样的三张、自己画的三张、
- * 宽花样（卷草、祥云、雷纹）的五张、像真布的六张、色织的六张；桌面与手机各一套基线（共 238 张）。
+ * 宽花样（卷草、祥云、雷纹）的五张、像真布的七张、色织的八张；桌面与手机各一套基线（共 244 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -167,10 +167,14 @@ for (const [slug, colors, file] of [
   });
 }
 
-/** 像真布的画法（纱线按受力后的位置）：素罗近看、起花远看、金线、宽花样各一张；再加一张不算受力的。 */
+/**
+ * 像真布的画法（纱线按受力后的位置）：素罗近看、起花远看、金线、宽花样各一张；
+ * 再加一张不算受力的、一张把光挪到右下方压低了的。
+ */
 for (const [slug, zoom, file] of [
   ['si', 'near', 'fabric-sijing.png'],
   ['si', 'near', 'fabric-sijing-ideal.png'],
+  ['si', 'far', 'fabric-sijing-far-lowlight.png'],
   ['heng3', 'near', 'fabric-hengluo3.png'],
   ['ping', 'far', 'fabric-pinghua-far.png'],
   ['jin', 'near', 'fabric-zhijin.png'],
@@ -182,6 +186,7 @@ for (const [slug, zoom, file] of [
       clothLook: 'fabric',
       clothZoom: zoom,
       clothRelax: file.includes('ideal') ? '0' : '1',
+      ...(file.includes('lowlight') ? { clothLightAz: '40', clothLightEl: '30' } : {}),
     });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);
@@ -190,7 +195,10 @@ for (const [slug, zoom, file] of [
   });
 }
 
-/** 色织：看结构的素色和格子、像真布的素色（经纬异色）和经条、织金罗（金线不染）各一张。 */
+/**
+ * 色织：看结构的素色和格子、像真布的素色（经纬异色）和经条、织金罗（金线不染）各一张；
+ * 再加同一块经蓝纬红的横罗，光从左边来和从上边来各一张（闪色）。
+ */
 for (const [slug, look, zoom, warp, weft, stripes, file] of [
   ['sha', 'diagram', 'near', 'indigo', 'white', 'plain', 'dyed-gauze.png'],
   ['sha', 'diagram', 'far', 'indigo', 'white', 'check', 'dyed-gauze-check-far.png'],
@@ -198,6 +206,8 @@ for (const [slug, look, zoom, warp, weft, stripes, file] of [
   ['zhi', 'fabric', 'far', 'red', 'apricot', 'warp', 'dyed-fabric-zhiluo-warp-far.png'],
   ['jin', 'fabric', 'near', 'purple', 'purple', 'plain', 'dyed-fabric-zhijin.png'],
   ['hua.juancao', 'fabric', 'far', 'green', 'apricot', 'plain', 'dyed-fabric-hualuo-far.png'],
+  ['heng3', 'fabric', 'far', 'indigo', 'red', 'plain', 'dyed-fabric-hengluo3-light-left.png'],
+  ['heng3', 'fabric', 'far', 'indigo', 'red', 'plain', 'dyed-fabric-hengluo3-light-above.png'],
 ] as const) {
   test(`色织 · 织成的布 · ${file}`, async ({ page }) => {
     await prime(page, {
@@ -208,6 +218,8 @@ for (const [slug, look, zoom, warp, weft, stripes, file] of [
       clothWarp: warp,
       clothWeft: weft,
       clothStripes: stripes,
+      ...(file.includes('light-left') ? { clothLightAz: '180', clothLightEl: '35' } : {}),
+      ...(file.includes('light-above') ? { clothLightAz: '270', clothLightEl: '35' } : {}),
     });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);

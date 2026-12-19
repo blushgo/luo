@@ -13,7 +13,18 @@ import type { LoomModel, Swatch, WeaveId } from '../../src/core';
 import { DYE_BAND, DYE_COLORS, DYE_IDS, DYE_PATTERNS, dyeOf } from '../../src/render/dyes';
 import type { Dye } from '../../src/render/dyes';
 import { PALETTE } from '../../src/render/palette';
-import { FIGURE, SILK, rasterizeSwatch, yarnColor } from '../../src/render/swatch2d';
+import {
+  FIGURE,
+  SILK,
+  drapeHeight,
+  drapeSlope,
+  lightVector,
+  rasterizeGeometry,
+  rasterizeSwatch,
+  shadeSwatch,
+  yarnColor,
+} from '../../src/render/swatch2d';
+import type { FabricLook, SwatchStyle } from '../../src/render/swatch2d';
 import { renderSwatchRequest } from '../../src/render/swatchjob';
 
 const models = new Map<WeaveId, LoomModel>();
@@ -425,15 +436,35 @@ describe('布样：像真布的画法', () => {
     let gold = 0;
     let silk = 0;
     for (let o = 0; o < off.length; o += 4) {
-      const gain = (on[o + 2] as number) - (off[o + 2] as number);
-      expect(gain).toBeGreaterThanOrEqual(0);
+      // 金线的亮带大半带着金属自己的颜色，所以三个分量加起来比。
+      let gain = 0;
+      for (let i = 0; i < 3; i++) {
+        expect(on[o + i] as number).toBeGreaterThanOrEqual(off[o + i] as number);
+        gain += (on[o + i] as number) - (off[o + i] as number);
+      }
       if (isBacking(off, o)) expect(gain).toBe(0);
       // 金线：红比蓝多得多；丝纱红蓝相近。
       else if ((off[o] as number) - (off[o + 2] as number) > 80) gold = Math.max(gold, gain);
       else silk = Math.max(silk, gain);
     }
-    expect(silk).toBeGreaterThan(10);
+    expect(silk).toBeGreaterThan(30);
     expect(gold).toBeGreaterThan(silk * 1.5);
+  });
+
+  it('金线的亮带不跟着丝的光泽一起加强：光泽调高了，金线也不会成一片白', () => {
+    const s = buildSwatch(model('zhijin'), 8, 6);
+    const plain = { ...look, uneven: 0, shadow: 0 };
+    const low = rasterizeSwatch(s, w, h, { ...base, fabric: plain });
+    const high = rasterizeSwatch(s, w, h, { ...base, fabric: { ...plain, sheen: 0.6 } });
+    let gold = 0;
+    for (let o = 0; o < low.length; o += 4) {
+      if ((low[o] as number) - (low[o + 2] as number) <= 80) continue;
+      gold++;
+      for (let i = 0; i < 3; i++) expect(high[o + i]).toBe(low[o + i]);
+      // 蓝的分量始终比红的少得多：还是金色。
+      expect((high[o] as number) - (high[o + 2] as number)).toBeGreaterThan(60);
+    }
+    expect(gold).toBeGreaterThan(100);
   });
 
   it('不匀：每根纱粗细、位置、深浅有出入，画面也有很缓的明暗起伏，但幅度都小', () => {
@@ -467,6 +498,416 @@ describe('布样：像真布的画法', () => {
       samples: 1,
     });
     expect(Array.from(a)).toEqual(Array.from(b));
+  });
+});
+
+describe('布样：几何和上色分两遍', () => {
+  const BACKING = 0x56657a;
+  const look: FabricLook = { sheen: 0.6, shadow: 0.5, lift: 0.25, uneven: 1 };
+  const base: SwatchStyle = { scale: 24, thickness: 1.7, colors: 'natural', backing: BACKING };
+  const [w, h] = [192, 144];
+  const left = { azimuth: 180, elevation: 35 };
+  const above = { azimuth: 270, elevation: 35 };
+
+  it.each([
+    ['结构示意', { ...base, thickness: 2.6, backing: 0x2a2622 }],
+    ['像真布', { ...base, fabric: look }],
+    ['像真布，多取样', { ...base, samples: 3, fabric: { ...look, filaments: 9, drape: 0.7 } }],
+  ] as const)('%s：分两遍画和一次画完全相同', (_, style) => {
+    const s = buildSwatch(model('hualuo'), 8, 6);
+    const buf = rasterizeGeometry(s, w, h, style);
+    expect(Array.from(shadeSwatch(s, buf, style))).toEqual(
+      Array.from(rasterizeSwatch(s, w, h, style)),
+    );
+  });
+
+  it('第一遍的结果可以反复用：换过光、换过颜色再换回来，图和原来一样', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const full = { ...look, filaments: 9, translucency: 0.6, drape: 0.7 };
+    const a = { ...base, fabric: { ...full, light: left } };
+    const b = { ...base, fabric: { ...full, light: above } };
+    const dyed: SwatchStyle = {
+      ...a,
+      colors: 'dyed',
+      dye: { warp: 'indigo', weft: 'red', pattern: 'plain' },
+    };
+    const buf = rasterizeGeometry(s, w, h, a);
+    const first = Array.from(shadeSwatch(s, buf, a));
+    expect(Array.from(shadeSwatch(s, buf, b))).not.toEqual(first);
+    expect(Array.from(shadeSwatch(s, buf, dyed))).not.toEqual(first);
+    expect(Array.from(shadeSwatch(s, buf, a))).toEqual(first);
+    // 和另起一份几何画出来的也一样。
+    expect(Array.from(rasterizeSwatch(s, w, h, a))).toEqual(first);
+  });
+
+  it('第一遍记下的量：衬底处没有纱，有纱处法线是单位向量，底下那根不是它自己', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const buf = rasterizeGeometry(s, w, h, { ...base, samples: 2 });
+    expect(buf.seg.length).toBe(w * 2 * h * 2);
+    let yarn = 0;
+    let stacked = 0;
+    for (let k = 0; k < buf.seg.length; k++) {
+      const seg = buf.seg[k] as number;
+      if (seg < 0) {
+        expect(buf.under[k]).toBe(0xffff);
+        continue;
+      }
+      yarn++;
+      const nx = (buf.nx[k] as number) / 32767;
+      const ny = (buf.ny[k] as number) / 32767;
+      expect(nx * nx + ny * ny).toBeLessThanOrEqual(1.0001);
+      expect(Math.abs((buf.across[k] as number) / 32767)).toBeLessThanOrEqual(1);
+      const top = buf.segYarn[seg] as number;
+      expect(top).toBeLessThan(s.yarns.length);
+      const under = buf.under[k] as number;
+      if (under !== 0xffff) {
+        stacked++;
+        expect(under).not.toBe(top);
+        expect(under).toBeLessThan(s.yarns.length);
+      }
+    }
+    expect(yarn).toBeGreaterThan(buf.seg.length * 0.2);
+    // 经纬交叠的地方底下还有一根。
+    expect(stacked).toBeGreaterThan(yarn * 0.05);
+    // 节点上的方向是单位向量。
+    for (let q = 0; q < buf.nodeDir.length; q += 3)
+      expect(
+        Math.hypot(
+          buf.nodeDir[q] as number,
+          buf.nodeDir[q + 1] as number,
+          buf.nodeDir[q + 2] as number,
+        ),
+      ).toBeCloseTo(1, 4);
+  });
+
+  it('草稿：隔几个像素算一个，一小块一个颜色；整幅的明暗和照常画差不多', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const style = { ...base, samples: 2, fabric: { ...look, filaments: 9 } };
+    const buf = rasterizeGeometry(s, w, h, style);
+    const fine = shadeSwatch(s, buf, style);
+    const draft = shadeSwatch(s, buf, style, { step: 4 });
+    expect(draft.length).toBe(fine.length);
+    for (let by = 0; by < h; by += 4) {
+      for (let bx = 0; bx < w; bx += 4) {
+        const o = (by * w + bx) * 4;
+        for (let y = by; y < by + 4; y++)
+          for (let x = bx; x < bx + 4; x++)
+            for (let i = 0; i < 4; i++) expect(draft[(y * w + x) * 4 + i]).toBe(draft[o + i]);
+      }
+    }
+    const mean = (d: Uint8ClampedArray) => d.reduce((sum, v) => sum + v, 0) / d.length;
+    expect(Math.abs(mean(draft) - mean(fine)) / mean(fine)).toBeLessThan(0.05);
+    // step 为 1 就是照常画。
+    expect(Array.from(shadeSwatch(s, buf, style, { step: 1 }))).toEqual(Array.from(fine));
+  });
+
+  it('后台任务：只换光、只换颜色时沿用上一次的几何，结果和从头算的一样', () => {
+    const req = {
+      id: 1,
+      weave: 'sijing' as const,
+      motif: null,
+      scale: 1 as const,
+      width: 8,
+      length: 6,
+      pxWidth: 96,
+      pxHeight: 72,
+      style: { ...base, scale: 12, fabric: { ...look, filaments: 9, light: left } },
+    };
+    const other = {
+      ...req,
+      style: { ...req.style, fabric: { ...req.style.fabric, light: above } },
+    };
+    const a = renderSwatchRequest(req);
+    const b = renderSwatchRequest(other);
+    expect(Array.from(b.data)).not.toEqual(Array.from(a.data));
+    // 换回来；中间隔一次别的几何，再回来还是一样。
+    expect(Array.from(renderSwatchRequest(req).data)).toEqual(Array.from(a.data));
+    renderSwatchRequest({ ...req, weave: 'gauze' });
+    expect(Array.from(renderSwatchRequest(other).data)).toEqual(Array.from(b.data));
+    const draft = renderSwatchRequest({ ...req, step: 3 });
+    expect([draft.pxWidth, draft.pxHeight, draft.data.length]).toEqual([96, 72, 96 * 72 * 4]);
+    expect(Array.from(draft.data)).not.toEqual(Array.from(a.data));
+  });
+});
+
+describe('布样：光、分丝、透光、起伏', () => {
+  const BACKING = 0x56657a;
+  const flat: FabricLook = { sheen: 0.6, shadow: 0, lift: 0.25, uneven: 0 };
+  const base: SwatchStyle = { scale: 24, thickness: 1.7, colors: 'natural', backing: BACKING };
+  const [w, h] = [192, 144];
+  const isBacking = (d: Uint8ClampedArray, o: number): boolean =>
+    d[o] === 0x56 && d[o + 1] === 0x65 && d[o + 2] === 0x7a;
+  const light = (azimuth: number, elevation = 35) => ({ azimuth, elevation });
+  /** 一根横着的纱（纬纱），在布样正中。 */
+  const bar: Swatch = {
+    width: 8,
+    length: 6,
+    tile: 8,
+    yarns: [
+      {
+        kind: 'weft',
+        color: 'plain',
+        stream: 'ground',
+        lane: 0,
+        radius: 0.12,
+        points: new Float32Array([-1, 0, 3, 3, 0, 3, 9, 0, 3]),
+      },
+    ],
+    figure: null,
+  };
+
+  it('光的方向：方位角 0 在右、90 在下，仰角 90 正对着布面；都是单位向量', () => {
+    const near = (v: number[], to: number[]) =>
+      v.forEach((x, i) => expect(x).toBeCloseTo(to[i] as number, 6));
+    near(lightVector(light(0, 90)), [0, 0, 1]);
+    const [x0, y0, z0] = lightVector(light(0, 30));
+    expect(x0).toBeGreaterThan(0.8);
+    expect(y0).toBeCloseTo(0, 6);
+    expect(z0).toBeCloseTo(0.5, 6);
+    const [x1, y1] = lightVector(light(90, 30));
+    expect(x1).toBeCloseTo(0, 6);
+    expect(y1).toBeGreaterThan(0.8);
+    for (const az of [0, 45, 130, 230, 359])
+      for (const el of [25, 45, 80])
+        expect(Math.hypot(...lightVector(light(az, el)))).toBeCloseTo(1, 9);
+    // 仰角太低时不再往下压：贴着布面照，影子会拖到无穷远。
+    expect(lightVector(light(0, 0))[2]).toBeGreaterThan(0.05);
+  });
+
+  it('不指定光，就是从左上方斜着照下来（方位 230、仰角 45 左右）', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const look = { ...flat, shadow: 0.5 };
+    const a = rasterizeSwatch(s, w, h, { ...base, fabric: look });
+    const b = rasterizeSwatch(s, w, h, { ...base, fabric: { ...look, light: light(230, 45) } });
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff += Math.abs((a[i] as number) - (b[i] as number));
+    expect(diff / a.length).toBeLessThan(1.5);
+  });
+
+  it.each(['gauze', 'hengluo3', 'sijing'] as const)(
+    '%s：丝顺着纱反光——光从左边来经线亮，光从上边来纬线亮',
+    (id) => {
+      const s = buildSwatch(model(id), 8, 6);
+      const style = { ...base, fabric: flat };
+      const buf = rasterizeGeometry(s, w, h, style);
+      const dull = shadeSwatch(s, buf, { ...base, fabric: { ...flat, sheen: 0 } });
+      // 加上丝光后，经纱、纬纱各自平均亮了多少。
+      const gain = (az: number): { warp: number; weft: number } => {
+        const lit = { ...flat, light: light(az) };
+        const on = shadeSwatch(s, buf, { ...base, fabric: lit });
+        const off = shadeSwatch(s, buf, { ...base, fabric: { ...lit, sheen: 0 } });
+        const sum = { warp: 0, weft: 0 };
+        const n = { warp: 0, weft: 0 };
+        for (let k = 0; k < buf.seg.length; k++) {
+          const seg = buf.seg[k] as number;
+          if (seg < 0) continue;
+          const kind = s.yarns[buf.segYarn[seg] as number]?.kind === 'weft' ? 'weft' : 'warp';
+          sum[kind] += (on[k * 4 + 1] as number) - (off[k * 4 + 1] as number);
+          n[kind]++;
+        }
+        return { warp: sum.warp / n.warp, weft: sum.weft / n.weft };
+      };
+      const fromLeft = gain(180);
+      const fromAbove = gain(270);
+      expect(fromLeft.warp).toBeGreaterThan(fromLeft.weft * 1.5);
+      expect(fromAbove.weft).toBeGreaterThan(fromAbove.warp * 1.5);
+      // 光在左边和在右边，对平铺的布是一回事（差别只来自纱的起伏）。
+      const fromRight = gain(0);
+      expect(fromRight.warp).toBeGreaterThan(fromRight.weft * 1.5);
+      expect(dull.length).toBe(w * h * 4);
+    },
+  );
+
+  it('影子落在背光的一侧：光从上边来，影子在纱的下边；光越低，影子拖得越远', () => {
+    const look = { ...flat, sheen: 0, shadow: 0.5 };
+    // 纱的上边、下边各一条衬底有多暗（纱在 y = 3，即第 72 行前后）。
+    const dark = (az: number, el: number): { above: number; below: number; reach: number } => {
+      const d = rasterizeSwatch(bar, w, h, { ...base, fabric: { ...look, light: light(az, el) } });
+      const row = (y: number) => 0x56 - (d[(y * w + 96) * 4] as number);
+      let above = 0;
+      let below = 0;
+      for (let y = 40; y < 62; y++) above += row(y);
+      for (let y = 82; y < 104; y++) below += row(y);
+      // 影子最远伸到下面第几行。
+      let reach = 0;
+      for (let y = 82; y < h; y++) if (row(y) > 4) reach = y;
+      return { above, below, reach };
+    };
+    const fromAbove = dark(270, 45);
+    expect(fromAbove.below).toBeGreaterThan(fromAbove.above * 3 + 20);
+    const fromBelow = dark(90, 45);
+    expect(fromBelow.above).toBeGreaterThan(fromBelow.below * 3 + 20);
+    expect(dark(270, 25).reach).toBeGreaterThan(fromAbove.reach + 3);
+  });
+
+  it('分丝：亮带碎成一丝一丝的，另有一层带纱的颜色；衬底不动，金线不分丝', () => {
+    const s = buildSwatch(model('zhijin'), 8, 6);
+    const dyed: SwatchStyle = {
+      ...base,
+      scale: 40,
+      colors: 'dyed',
+      dye: { warp: 'red', weft: 'red', pattern: 'plain' },
+    };
+    const [bw, bh] = [320, 240];
+    const buf = rasterizeGeometry(s, bw, bh, dyed);
+    const lit = { ...flat, light: light(200, 40) };
+    const whole = shadeSwatch(s, buf, { ...dyed, fabric: lit });
+    const split = shadeSwatch(s, buf, { ...dyed, fabric: { ...lit, filaments: 9 } });
+    const off = shadeSwatch(s, buf, { ...dyed, fabric: { ...lit, filaments: 9, sheen: 0 } });
+    expect(Array.from(shadeSwatch(s, buf, { ...dyed, fabric: { ...lit, filaments: 9 } }))).toEqual(
+      Array.from(split),
+    );
+    let changed = 0;
+    let red = 0;
+    let white = 0;
+    for (let k = 0; k < buf.seg.length; k++) {
+      const o = k * 4;
+      const seg = buf.seg[k] as number;
+      if (seg < 0) {
+        expect(isBacking(split, o)).toBe(true);
+        continue;
+      }
+      const yarn = s.yarns[buf.segYarn[seg] as number];
+      if (yarn?.color === 'gold') {
+        for (let i = 0; i < 3; i++) expect(split[o + i]).toBe(whole[o + i]);
+        continue;
+      }
+      if (split[o] !== whole[o]) changed++;
+      // 高光给红纱加的光：红的分量加得比蓝的多，就是带了纱的颜色。
+      const dr = (split[o] as number) - (off[o] as number);
+      const db = (split[o + 2] as number) - (off[o + 2] as number);
+      expect(dr).toBeGreaterThanOrEqual(0);
+      expect(db).toBeGreaterThanOrEqual(0);
+      if (dr > db + 12) red++;
+      if (db > 40) white++;
+    }
+    expect(changed).toBeGreaterThan(1000);
+    // 两层都有：带颜色的那层铺得宽，白的那层只在一小部分地方。
+    expect(red).toBeGreaterThan(500);
+    expect(white).toBeGreaterThan(20);
+    expect(red).toBeGreaterThan(white);
+  });
+
+  it('透光：只动纱的边缘（透出底下的颜色），衬底和金线不动', () => {
+    const s = buildSwatch(model('zhijin'), 8, 6);
+    const style = { ...base, scale: 40 };
+    const [bw, bh] = [320, 240];
+    const buf = rasterizeGeometry(s, bw, bh, style);
+    const off = shadeSwatch(s, buf, { ...style, fabric: flat });
+    const on = shadeSwatch(s, buf, { ...style, fabric: { ...flat, translucency: 0.6 } });
+    let edge = 0;
+    let n = 0;
+    let all = 0;
+    let yarn = 0;
+    for (let k = 0; k < buf.seg.length; k++) {
+      const o = k * 4;
+      const seg = buf.seg[k] as number;
+      const same = [0, 1, 2].every((i) => on[o + i] === off[o + i]);
+      if (seg < 0 || s.yarns[buf.segYarn[seg] as number]?.color === 'gold') {
+        expect(same).toBe(true);
+        continue;
+      }
+      const across = Math.abs((buf.across[k] as number) / 32767);
+      all += across;
+      yarn++;
+      if (same) continue;
+      edge += across;
+      n++;
+    }
+    expect(n).toBeGreaterThan(1000);
+    // 变了的点偏在纱的两边。
+    expect(edge / n).toBeGreaterThan(all / yarn + 0.1);
+  });
+
+  it('透光：光穿过纱带上纱的颜色，红纱的影子偏红', () => {
+    const red: SwatchStyle = {
+      ...base,
+      backing: 0x6e6b66,
+      colors: 'dyed',
+      dye: { warp: 'red', weft: 'red', pattern: 'plain' },
+    };
+    const look = { ...flat, sheen: 0, shadow: 0.5 };
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const buf = rasterizeGeometry(s, w, h, red);
+    const plain = shadeSwatch(s, buf, { ...red, fabric: look });
+    const tinted = shadeSwatch(s, buf, { ...red, fabric: { ...look, translucency: 0.6 } });
+    let shaded = 0;
+    for (let k = 0; k < buf.seg.length; k++) {
+      if ((buf.seg[k] as number) >= 0) continue;
+      const o = k * 4;
+      // 不透光：影子不偏色（衬底三个分量按同一个比例变暗）。
+      const ratio = (d: Uint8ClampedArray) => (d[o] as number) / 0x6e - (d[o + 2] as number) / 0x66;
+      expect(Math.abs(ratio(plain))).toBeLessThan(0.03);
+      // 透光：只会比不透光亮，红的分量亮回来得最多。
+      for (let i = 0; i < 3; i++)
+        expect(tinted[o + i] as number).toBeGreaterThanOrEqual(plain[o + i] as number);
+      if ((plain[o] as number) < 0x6e - 12) {
+        shaded++;
+        expect(ratio(tinted)).toBeGreaterThan(0.02);
+      }
+    }
+    expect(shaded).toBeGreaterThan(200);
+  });
+
+  it('起伏：高度不超过给的幅度，坡度就是高度的变化率；幅度为 0 时布是平的', () => {
+    const eps = 1e-4;
+    let top = 0;
+    let steep = 0;
+    for (let x = 0; x < 60; x += 1.7) {
+      for (let y = 0; y < 45; y += 1.3) {
+        const z = drapeHeight(x, y, 0.7);
+        expect(Math.abs(z)).toBeLessThanOrEqual(0.7);
+        top = Math.max(top, Math.abs(z));
+        const [gx, gy] = drapeSlope(x, y, 0.7);
+        expect(gx).toBeCloseTo(
+          (drapeHeight(x + eps, y, 0.7) - drapeHeight(x - eps, y, 0.7)) / (2 * eps),
+          4,
+        );
+        expect(gy).toBeCloseTo(
+          (drapeHeight(x, y + eps, 0.7) - drapeHeight(x, y - eps, 0.7)) / (2 * eps),
+          4,
+        );
+        steep = Math.max(steep, Math.hypot(gx, gy));
+        expect(drapeHeight(x, y, 0)).toBeCloseTo(0, 12);
+      }
+    }
+    // 起伏确实有，但是缓的：坡度不到 30 度。
+    expect(top).toBeGreaterThan(0.4);
+    expect(steep).toBeGreaterThan(0.1);
+    expect(steep).toBeLessThan(0.55);
+  });
+
+  it('起伏：布面各处朝向不同，亮的地方跟着变；衬底上没有影子时不动', () => {
+    const s = buildSwatch(model('sijing'), 30, 22.5);
+    const style = { ...base, scale: 8, samples: 2 };
+    const [bw, bh] = [240, 180];
+    const buf = rasterizeGeometry(s, bw, bh, style);
+    const level = shadeSwatch(s, buf, { ...style, fabric: flat });
+    expect(Array.from(shadeSwatch(s, buf, { ...style, fabric: { ...flat, drape: 0 } }))).toEqual(
+      Array.from(level),
+    );
+    const draped = shadeSwatch(s, buf, { ...style, fabric: { ...flat, drape: 0.7 } });
+    // 按 30 像素见方的块看平均亮度：平摊时各块差不多，起伏后各块差得多。
+    const spread = (d: Uint8ClampedArray): number => {
+      const means: number[] = [];
+      for (let by = 0; by < bh; by += 30) {
+        for (let bx = 0; bx < bw; bx += 30) {
+          let sum = 0;
+          for (let y = by; y < by + 30; y++)
+            for (let x = bx; x < bx + 30; x++) sum += d[(y * bw + x) * 4 + 1] as number;
+          means.push(sum / 900);
+        }
+      }
+      return Math.max(...means) - Math.min(...means);
+    };
+    expect(spread(draped)).toBeGreaterThan(spread(level) * 2 + 3);
+    let backing = 0;
+    for (let o = 0; o < level.length; o += 4) {
+      if (!isBacking(level, o)) continue;
+      backing++;
+      expect(isBacking(draped, o)).toBe(true);
+    }
+    expect(backing).toBeGreaterThan(100);
   });
 });
 

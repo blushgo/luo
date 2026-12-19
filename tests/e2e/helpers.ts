@@ -124,6 +124,20 @@ export async function clothMarked(page: Page): Promise<number> {
   });
 }
 
+/** 布样画布上三个颜色分量各自的平均值：看布面的颜色偏哪一边用。 */
+export async function clothTone(page: Page): Promise<{ r: number; g: number; b: number }> {
+  return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {
+    const ctx = c.getContext('2d');
+    if (!ctx) return { r: 0, g: 0, b: 0 };
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const sum = [0, 0, 0];
+    for (let i = 0; i < d.length; i += 4)
+      for (let k = 0; k < 3; k++) sum[k] = (sum[k] as number) + (d[i + k] as number);
+    const n = d.length / 4;
+    return { r: (sum[0] as number) / n, g: (sum[1] as number) / n, b: (sum[2] as number) / n };
+  });
+}
+
 /** 布样画布的一个简单指纹：像素和，以及不是衬底色的像素占比。 */
 export async function clothPixels(page: Page): Promise<{ sum: number; yarn: number }> {
   return page.locator('.cloth__canvas').evaluate((c: HTMLCanvasElement) => {

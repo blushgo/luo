@@ -220,6 +220,18 @@ export interface Content {
     relax: { off: string; on: string };
     /** 两种位置各自的说明，跟在 fabricNote 后面。 */
     relaxNote: { off: string; on: string };
+    /** 像真布时的光：可以换方向、抬高压低。 */
+    light: {
+      /** 两个滑块的名字。 */
+      azimuth: string;
+      elevation: string;
+      /** 光从哪一边来，读屏时念：八个方位，从正右起顺时针（右、右下、下、左下、左、左上、上、右上）。 */
+      directions: readonly [string, string, string, string, string, string, string, string];
+      /** 光抬多高，读屏时念。 */
+      degrees: (n: number) => string;
+      /** 光的说明，跟在 relaxNote 后面。 */
+      note: string;
+    };
   };
   parts: Record<PartKey, { name: string; body: string }>;
   /** 有甲、乙两套绞综时，第一套的名字。 */

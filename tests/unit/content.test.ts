@@ -170,6 +170,15 @@ describe('文案', () => {
       expect(c.relaxNote.off).toContain(part);
     for (const part of ['简化的模拟', '不算摩擦', '设定值', '不是量出来的', '都会不一样'])
       expect(c.relaxNote.on).toContain(part);
+    // 光：两个滑块有名字，八个方位各有说法，说明里写明起伏、光泽、透光都是近似的画法。
+    expect(c.light.azimuth).not.toBe(c.light.elevation);
+    expect(new Set(c.light.directions).size).toBe(8);
+    for (const d of c.light.directions) expect(d).toMatch(/^从.+照来$/);
+    expect(c.light.directions[5]).toContain('左上');
+    expect(c.light.degrees(45)).toContain('45');
+    for (const part of ['滑块', '按住拖', '闪色', '不是算出来的褶皱', '近似'])
+      expect(c.light.note).toContain(part);
+    for (const part of ['细丝', '起伏', '透一点光', '影子']) expect(c.fabricNote).toContain(part);
     expect(c.figure('四经绞素罗', null, false, true, null, true)).toContain('受力后');
     expect(c.figure('四经绞素罗', null, false, true, null, false)).not.toContain('受力后');
     expect(zhCN.about.simplifications[0]).toContain('动画只有几何，没有物理');

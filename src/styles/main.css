@@ -991,6 +991,24 @@ button {
   border-color: var(--panel);
 }
 
+/* 像真布的光：方向、高低各一个滑块。 */
+.cloth__range {
+  width: 100%;
+  min-width: 80px;
+  max-width: 320px;
+  height: 40px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.cloth__canvas--light {
+  cursor: grab;
+}
+
+.cloth__canvas--light:active {
+  cursor: grabbing;
+}
+
 .cloth__note {
   color: var(--muted);
   font-size: 13px;

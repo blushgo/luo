@@ -58,6 +58,22 @@ test('axe：色织的配色按钮也没有严重问题（浅色、深色）', as
   }
 });
 
+test('axe：像真布的光源滑块也没有严重问题（浅色、深色）', async ({ page }) => {
+  await prime(page, { tour: '1', clothLook: 'fabric' });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await open(page, '#si-top');
+    await expect(page.getByRole('slider', { name: '光的方向' })).toBeVisible();
+    await expect(page.getByRole('slider', { name: '光的高低' })).toBeVisible();
+    const results = await new AxeBuilder({ page }).withTags(TAGS).include('#cloth').analyze();
+    const bad = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    expect(
+      bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
+      scheme,
+    ).toEqual([]);
+  }
+});
+
 test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布有文字替代', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await prime(page);
@@ -106,4 +122,10 @@ test('触摸目标不小于 40px', async ({ page }) => {
   });
   expect(small).toEqual([]);
   await expect(page.getByRole('group', { name: '纬线' }).getByRole('button')).toHaveCount(6);
+  // 像真布时多出来的两个滑块也够高。
+  await page.locator('#cloth').getByRole('button', { name: '像真布', exact: true }).click();
+  for (const name of ['光的方向', '光的高低']) {
+    const box = await page.getByRole('slider', { name }).boundingBox();
+    expect(box?.height, name).toBeGreaterThanOrEqual(39.5);
+  }
 });
