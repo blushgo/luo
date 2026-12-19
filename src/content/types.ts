@@ -197,7 +197,7 @@ export interface Content {
     };
     /**
      * 画布的文字替代。motif 为空表示该组织没有花样可换；dye 是色织配色的描述（describe 的结果），
-     * 不是色织时为空。
+     * 不是色织时为空；relaxed 表示纱线按受力后的位置画。
      */
     figure: (
       weave: string,
@@ -205,6 +205,7 @@ export interface Content {
       far: boolean,
       fabric: boolean,
       dye: string | null,
+      relaxed: boolean,
     ) => string;
     loading: string;
     /** 画不出来时（后台线程和主线程都失败）的提示。 */
@@ -214,6 +215,11 @@ export interface Content {
     figureNote: string;
     /** “像真布”画法的说明，代替 note。 */
     fabricNote: string;
+    /** 像真布时纱线的位置：照动画里的理想走法，还是受力松弛之后的。 */
+    relaxLabel: string;
+    relax: { off: string; on: string };
+    /** 两种位置各自的说明，跟在 fabricNote 后面。 */
+    relaxNote: { off: string; on: string };
   };
   parts: Record<PartKey, { name: string; body: string }>;
   /** 有甲、乙两套绞综时，第一套的名字。 */

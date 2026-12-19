@@ -806,7 +806,10 @@ test.describe('织成的布', () => {
     await expect(fabric).toHaveAttribute('aria-pressed', 'true');
     await expect(diagram).toHaveAttribute('aria-pressed', 'false');
     await clothReady(page);
-    await expect(canvas).toHaveAttribute('aria-label', /照接近真布的样子画，近看/);
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /照接近真布的样子画，纱线按受力后的位置画，近看/,
+    );
     // 分色、标出花部是看结构用的：收起，只留本色和色织；画出来的是本色。
     await expect(coded).toBeHidden();
     await expect(marked).toBeHidden();
@@ -816,7 +819,7 @@ test.describe('织成的布', () => {
       'true',
     );
     await expect(card.getByText('标出花部：在本色上')).toBeHidden();
-    await expect(card.locator('.cloth__note').first()).toContainText('没有算受力和变形');
+    await expect(card.locator('.cloth__note').first()).toContainText('凭观感调的');
     expect(await clothMarked(page)).toBeLessThan(0.005);
     const real = await clothPixels(page);
     expect(real.sum).not.toBe(before.sum);
@@ -833,7 +836,10 @@ test.describe('织成的布', () => {
     // 远看照样能用。
     await card.getByRole('button', { name: '远看', exact: true }).click();
     await clothReady(page);
-    await expect(canvas).toHaveAttribute('aria-label', /照接近真布的样子画，远看/);
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /照接近真布的样子画，纱线按受力后的位置画，远看/,
+    );
     expect((await clothPixels(page)).sum).not.toBe(real.sum);
 
     // 刷新后还是像真布；换回看结构，原来选的“标出花部”还在。
@@ -848,6 +854,64 @@ test.describe('织成的布', () => {
     await expect(marked).toHaveAttribute('aria-pressed', 'true');
     expect(await bluish()).toBeLessThan(0.005);
     expect(await clothMarked(page)).toBeGreaterThan(0.05);
+  });
+
+  test('受力后：像真布默认按受力后的位置画；换成理想走法会重画、说明和文字替代跟着变；选择记住；看结构不受影响', async ({
+    page,
+  }) => {
+    await prime(page, { tour: '1' });
+    await open(page, '#si-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    const group = card.getByRole('group', { name: '纱线' });
+    const on = group.getByRole('button', { name: '受力后', exact: true });
+    const off = group.getByRole('button', { name: '理想走法', exact: true });
+    await clothReady(page);
+    // 看结构：没有这一组，画的是动画里的理想走法。
+    await expect(group).toBeHidden();
+    await expect(canvas).not.toHaveAttribute('aria-label', /受力后/);
+    await expect(card.getByText('受力后：取布的一个循环')).toBeHidden();
+
+    await card.getByRole('button', { name: '像真布', exact: true }).click();
+    await expect(group).toBeVisible();
+    await expect(on).toHaveAttribute('aria-pressed', 'true');
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /照接近真布的样子画，纱线按受力后的位置画，/,
+    );
+    await expect(card.getByText('受力后：取布的一个循环')).toBeVisible();
+    await expect(card.getByText('这是一个简化的模拟')).toBeVisible();
+    const relaxed = await clothPixels(page);
+
+    await off.click();
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await expect(on).toHaveAttribute('aria-pressed', 'false');
+    await clothReady(page);
+    await expect(canvas).not.toHaveAttribute('aria-label', /受力后/);
+    await expect(card.getByText('理想走法：纱线的位置还是动画里那套理想的几何')).toBeVisible();
+    await expect(card.getByText('受力后：取布的一个循环')).toBeHidden();
+    const ideal = await clothPixels(page);
+    expect(ideal.sum).not.toBe(relaxed.sum);
+
+    // 刷新后还是理想走法；再点回来，画出来和先前受力后的一样（结果是定死的）。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    expect((await clothPixels(page)).sum).toBe(ideal.sum);
+    await on.click();
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).toBe(relaxed.sum);
+    expect(await page.evaluate(() => window.localStorage.getItem('luo.clothRelax'))).toBe('1');
+
+    // 起花的组织、远看也照样算得出来。
+    await open(page, '#hua-top');
+    await card.getByRole('button', { name: '远看', exact: true }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /花罗（菱纹）.*纱线按受力后的位置画，远看/);
+    expect((await clothPixels(page)).yarn).toBeGreaterThan(0.3);
   });
 
   test('色织：选经线、纬线的颜色和排法，布跟着重画、文字替代跟着变；像真布也能用；选择记住', async ({
@@ -943,7 +1007,7 @@ test.describe('织成的布', () => {
     await expect(colors.getByRole('button', { name: '分色', exact: true })).toBeHidden();
     await expect(canvas).toHaveAttribute(
       'aria-label',
-      /照接近真布的样子画，远看.*色织：经线朱红、纬线靛蓝.*灰色的衬底/,
+      /照接近真布的样子画，纱线按受力后的位置画，远看.*色织：经线朱红、纬线靛蓝.*灰色的衬底/,
     );
     await expect(canvas).not.toHaveAttribute('aria-label', /蓝灰色/);
     const fabric = await tint();

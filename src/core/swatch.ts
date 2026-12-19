@@ -6,7 +6,7 @@ import type { LoomModel, Transition, WeftColor } from './types';
 /**
  * 布样：把织机模型布面那一段的走法横向铺开几个循环、纵向织几个循环，
  * 得到一块平摊的布上每根纱的中心线。只用模型已有的几何（与动画里的布面是同一套曲线），
- * 不涉及受力和变形。坐标：x 沿纬向向右，z 沿经向向下（越往下越晚织），y 为高度（布面朝上为正）。
+ * 不涉及受力和变形（受力后的位置另见 relax.ts）。坐标：x 沿纬向向右，z 沿经向向下（越往下越晚织），y 为高度（布面朝上为正）。
  */
 export interface Swatch {
   /** 布样的宽（x 范围 [0, width]）。 */
@@ -210,7 +210,7 @@ function figureOf(
 }
 
 /** 每根经线属于第几个绞组；不属于任何一组的（收边的地经）归到离它最近的那一组。 */
-function groupIndex(model: LoomModel): number[] {
+export function groupIndex(model: LoomModel): number[] {
   const out: number[] = new Array<number>(model.ends.length).fill(-1);
   model.weave.groups.forEach((g, k) => {
     for (const i of [g.doup, ...g.grounds]) out[i] = k;

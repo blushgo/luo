@@ -12,6 +12,7 @@ import { load, save } from './storage';
 type Zoom = 'near' | 'far';
 /** 画法：看结构（纱画粗，看清怎么绞），或像真布（纱画细，加光泽和影子）。 */
 type Look = 'diagram' | 'fabric';
+type Relax = 'off' | 'on';
 
 /**
  * 布样的宽（模型单位）：近看两三个绞组，远看几个花样循环。
@@ -54,9 +55,14 @@ export class ClothCard {
   private readonly patternBtns = new Map<DyePattern, HTMLButtonElement>();
   private readonly lookBtns = new Map<Look, HTMLButtonElement>();
   private readonly zoomBtns = new Map<Zoom, HTMLButtonElement>();
+  private readonly relaxBtns = new Map<Relax, HTMLButtonElement>();
+  private relaxGroup: HTMLElement | null = null;
+  private readonly relaxNote = h('p', { class: 'cloth__note' });
   private readonly colorBtns = new Map<SwatchColors, HTMLButtonElement>();
   private look: Look;
   private zoom: Zoom;
+  /** 像真布时纱线是否按受力后的位置画（只在像真布时起作用）。 */
+  private relax: boolean;
   private colors: SwatchColors;
   private dye: Dye;
   private weave: WeaveId | null = null;
@@ -81,6 +87,7 @@ export class ClothCard {
     this.dyeNote.textContent = c.dye.note;
     this.look = load('clothLook') === 'fabric' ? 'fabric' : 'diagram';
     this.zoom = load('clothZoom') === 'far' ? 'far' : 'near';
+    this.relax = load('clothRelax') !== '0';
     const stored = load('clothColors');
     this.colors =
       stored === 'dyed' || stored === 'coded' || stored === 'figure' ? stored : 'natural';
@@ -137,6 +144,13 @@ export class ClothCard {
             this.zoomBtns,
             (id) => this.setZoom(id),
           ),
+          (this.relaxGroup = group(
+            c.relaxLabel,
+            ['off', 'on'] as const,
+            (id) => c.relax[id],
+            this.relaxBtns,
+            (id) => this.setRelax(id === 'on'),
+          )),
           group(
             c.colorLabel,
             ['natural', 'dyed', 'coded', 'figure'] as const,
@@ -147,6 +161,7 @@ export class ClothCard {
         ),
         this.dyePanel,
         this.note,
+        this.relaxNote,
         this.dyeNote,
         this.figureNote,
       ),
@@ -234,6 +249,19 @@ export class ClothCard {
     this.request();
   }
 
+  private setRelax(relax: boolean): void {
+    this.relax = relax;
+    save('clothRelax', relax ? '1' : '0');
+    this.syncButtons();
+    this.syncLabel();
+    this.request();
+  }
+
+  /** 实际是否按受力后的位置画：只有像真布才算受力，看结构始终是动画里的理想走法。 */
+  private relaxed(): boolean {
+    return this.look === 'fabric' && this.relax;
+  }
+
   private setColors(colors: SwatchColors): void {
     this.colors = colors;
     save('clothColors', colors);
@@ -267,6 +295,11 @@ export class ClothCard {
     for (const [k, b] of this.lookBtns) b.setAttribute('aria-pressed', String(k === this.look));
     for (const [k, b] of this.zoomBtns) b.setAttribute('aria-pressed', String(k === this.zoom));
     this.note.textContent = fabric ? this.t.cloth.fabricNote : this.t.cloth.note;
+    if (this.relaxGroup) this.relaxGroup.hidden = !fabric;
+    this.relaxNote.hidden = !fabric;
+    this.relaxNote.textContent = this.t.cloth.relaxNote[this.relax ? 'on' : 'off'];
+    for (const [k, b] of this.relaxBtns)
+      b.setAttribute('aria-pressed', String((k === 'on') === this.relax));
     const shown = this.shownColors();
     for (const [k, b] of this.colorBtns) {
       b.setAttribute('aria-pressed', String(k === shown));
@@ -296,6 +329,7 @@ export class ClothCard {
         this.shownColors() === 'dyed'
           ? d.describe(d.names[this.dye.warp], d.names[this.dye.weft], this.dye.pattern)
           : null,
+        this.relaxed(),
       ),
     );
   }
@@ -339,6 +373,7 @@ export class ClothCard {
       this.motif,
       this.scale,
       this.look,
+      this.relaxed(),
       this.zoom,
       colors,
       ...(dye ? [dye.warp, dye.weft, dye.pattern] : []),
@@ -360,6 +395,7 @@ export class ClothCard {
       length: width / ASPECT,
       pxWidth: pxW,
       pxHeight: pxH,
+      relax: this.relaxed(),
       style: {
         scale: perUnit,
         thickness: THICKNESS[this.look],

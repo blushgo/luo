@@ -114,16 +114,16 @@ describe('文案', () => {
     expect(c.note).toContain('不是真实罗的尺寸');
     for (const id of WEAVE_IDS) {
       const name = zhCN.weaves[id].name;
-      expect(c.figure(name, null, false, false, null)).toContain(name);
-      expect(c.figure(name, null, true, false, null)).not.toBe(
-        c.figure(name, null, false, false, null),
+      expect(c.figure(name, null, false, false, null, false)).toContain(name);
+      expect(c.figure(name, null, true, false, null, false)).not.toBe(
+        c.figure(name, null, false, false, null, false),
       );
     }
-    expect(c.figure('花罗', '龟背', true, false, null)).toContain('龟背');
+    expect(c.figure('花罗', '龟背', true, false, null, false)).toContain('龟背');
     const all = [
-      c.figure('花罗', '龟背', true, false, null),
-      c.figure('纱', null, false, false, null),
-      c.figure('花罗', '龟背', true, true, null),
+      c.figure('花罗', '龟背', true, false, null, false),
+      c.figure('纱', null, false, false, null, false),
+      c.figure('花罗', '龟背', true, true, null, false),
     ].join('\n');
     for (const word of ['唯一', '最早', '真实效果']) expect(all).not.toContain(word);
   });
@@ -149,25 +149,34 @@ describe('文案', () => {
     const same = DYE_PATTERNS.map((p) => c.dye.describe('紫', '紫', p));
     expect(new Set(same).size).toBe(1);
     expect(same[0]).toContain('紫');
-    const plain = c.figure('纱', null, false, false, null);
-    const dyed = c.figure('纱', null, false, false, texts[0] as string);
+    const plain = c.figure('纱', null, false, false, null, false);
+    const dyed = c.figure('纱', null, false, false, texts[0] as string, false);
     expect(plain).not.toContain('色织');
     expect(dyed).toContain('色织');
     expect(dyed).toContain(texts[0]);
     // 像真布时衬底的颜色跟着变。
-    expect(c.figure('纱', null, false, true, null)).toContain('蓝灰色');
-    expect(c.figure('纱', null, false, true, texts[0] as string)).not.toContain('蓝灰色');
-    expect(c.figure('纱', null, false, true, texts[0] as string)).toContain('灰色的衬底');
+    expect(c.figure('纱', null, false, true, null, false)).toContain('蓝灰色');
+    expect(c.figure('纱', null, false, true, texts[0] as string, false)).not.toContain('蓝灰色');
+    expect(c.figure('纱', null, false, true, texts[0] as string, false)).toContain('灰色的衬底');
   });
 
   it('“像真布”也写明是示意：凭观感调的，走法仍是理想几何，不计受力变形；文字替代说明画法不同', () => {
     const c = zhCN.cloth;
     expect(c.looks).toEqual({ diagram: '看结构', fabric: '像真布' });
-    for (const part of ['示意', '凭观感调的', '没有算受力和变形', '都会不一样'])
-      expect(c.fabricNote).toContain(part);
+    for (const part of ['示意', '凭观感调的']) expect(c.fabricNote).toContain(part);
+    // 纱线的位置两种说法各有说明：理想走法写明没有算受力；受力后写明是简化的模拟、设定值不是量出来的。
+    expect(c.relax).toEqual({ off: '理想走法', on: '受力后' });
+    for (const part of ['理想的几何', '没有算受力和变形', '都会不一样'])
+      expect(c.relaxNote.off).toContain(part);
+    for (const part of ['简化的模拟', '不算摩擦', '设定值', '不是量出来的', '都会不一样'])
+      expect(c.relaxNote.on).toContain(part);
+    expect(c.figure('四经绞素罗', null, false, true, null, true)).toContain('受力后');
+    expect(c.figure('四经绞素罗', null, false, true, null, false)).not.toContain('受力后');
+    expect(zhCN.about.simplifications[0]).toContain('动画只有几何，没有物理');
+    expect(zhCN.about.simplifications[0]).toContain('简化的受力松弛');
     for (const far of [false, true]) {
-      const plain = c.figure('四经绞素罗', null, far, false, null);
-      const fabric = c.figure('四经绞素罗', null, far, true, null);
+      const plain = c.figure('四经绞素罗', null, far, false, null, false);
+      const fabric = c.figure('四经绞素罗', null, far, true, null, false);
       expect(fabric).not.toBe(plain);
       expect(fabric).toContain('示意图');
       expect(fabric).toContain('接近真布');

@@ -1,5 +1,13 @@
-import { WEAVES, buildLoom, buildSwatch, motifWidth } from '../core';
-import type { Motif, MotifScale, WeaveId } from '../core';
+import {
+  WEAVES,
+  buildCell,
+  buildLoom,
+  buildSwatch,
+  motifWidth,
+  relaxCell,
+  tileCell,
+} from '../core';
+import type { ClothCell, LoomModel, Motif, MotifScale, WeaveId } from '../core';
 import { rasterizeSwatch } from './swatch2d';
 import type { SwatchStyle } from './swatch2d';
 
@@ -16,6 +24,8 @@ export interface SwatchRequest {
   /** 输出像素。 */
   pxWidth: number;
   pxHeight: number;
+  /** 是否先让纱线受力松弛（见 core/relax.ts）；省略即用动画里那套理想的走法。 */
+  relax?: boolean;
   style: SwatchStyle;
 }
 
@@ -35,7 +45,25 @@ export function renderSwatchRequest(req: SwatchRequest): SwatchResponse {
     ? WEAVES[req.weave](req.motif, req.scale, motifWidth(req.motif, req.scale))
     : WEAVES[req.weave]();
   const model = buildLoom(def);
-  const swatch = buildSwatch(model, req.width, req.length);
+  const ideal = buildSwatch(model, req.width, req.length);
+  const swatch = req.relax
+    ? { ...ideal, yarns: tileCell(relaxed(req, model), req.width, req.length) }
+    : ideal;
   const data = rasterizeSwatch(swatch, req.pxWidth, req.pxHeight, req.style);
   return { id: req.id, pxWidth: req.pxWidth, pxHeight: req.pxHeight, data };
+}
+
+/** 松弛算一次要几百毫秒到一两秒，结果按组织、花样、粗细记下最近的几个：换远近、换颜色都不用重算。 */
+const cells = new Map<string, ClothCell>();
+const KEEP = 3;
+
+function relaxed(req: SwatchRequest, model: LoomModel): ClothCell {
+  const key = [req.weave, req.motif, req.scale, req.style.thickness].join(':');
+  let cell = cells.get(key);
+  if (!cell) {
+    cell = relaxCell(buildCell(model), { thickness: req.style.thickness }).cell;
+    if (cells.size >= KEEP) cells.delete(cells.keys().next().value as string);
+    cells.set(key, cell);
+  }
+  return cell;
 }
