@@ -43,6 +43,18 @@ npm run e2e:update   # 画面有意改动后，重新生成截图基线
 
 `.github/workflows/ci.yml` 在每次推送和 PR 上依次执行：安装、`check`、`build`、首屏体积检查、`e2e`。
 
+## 部署（GitHub Pages）
+
+`.github/workflows/pages.yml` 在默认分支有新提交时执行 `check` 和 `build`，去掉 source map 后把 `dist/` 发布到 GitHub Pages，地址是 `https://<用户名>.github.io/<仓库名>/`。也可以在 Actions 页面手动运行。
+
+首次使用前在 GitHub 上做一次设置：
+
+1. 仓库 **Settings → Pages → Build and deployment → Source** 选 **GitHub Actions**。
+2. 私有仓库开 Pages 需要付费计划（GitHub Pro 或组织的 Team / Enterprise）；免费账号要先把仓库设为公开。注意：除 Enterprise Cloud 外，私有仓库发布出来的站点本身也是公开的。
+3. 账号的 Actions 要能正常运行（Settings → Billing 里没有付款问题）。
+
+构建产物全部用相对路径，地址栏状态在 `#` 后面，所以放在任何子路径下都能直接用，不需要 404 页或改 `base`。也可以把 `dist/` 原样上传到其他静态托管。
+
 ## 目录
 
 | 路径           | 内容                                                                     |

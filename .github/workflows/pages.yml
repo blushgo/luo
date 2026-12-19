@@ -1,0 +1,61 @@
+name: Deploy to GitHub Pages
+
+# 默认分支有新提交时，构建并发布到 GitHub Pages；也可以在 Actions 页面手动触发。
+# 首次使用前要在仓库 Settings → Pages 里把 Source 设为 “GitHub Actions”。
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 同一时间只发布一次；正在发布的不取消，免得站点停在半新半旧的状态。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: 构建
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查、lint、单元测试
+        run: npm run check
+
+      - name: 构建
+        run: npm run build
+
+      # source map 只在本地调试用，不随站点公开。
+      - name: 去掉 source map
+        run: find dist -name '*.map' -delete
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: 发布
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
