@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_MOTIF,
   DIM,
   LOOP_SUBDIV,
+  MOTIF_IDS,
+  MOTIF_WIDTH,
   cellAt,
   computeFrame,
   hualuo,
   inFlower,
+  motifCells,
   pickInfo,
   validateWeave,
 } from '../../src/core';
@@ -223,14 +227,17 @@ describe('花罗', () => {
   const w = m.weave;
   const n = w.groups.length;
 
-  it('四经绞作地；花纹区第 3 梭仍绕左邻（二经绞）', () => {
+  it.each(MOTIF_IDS)('%s：四经绞作地；花纹区第 3 梭仍绕左邻（二经绞）', (motif) => {
+    const mm = loomOf(motif === DEFAULT_MOTIF ? 'hualuo' : `hualuo.${motif}`);
+    const ww = mm.weave;
     let flower = 0;
     let ground = 0;
-    for (let c = 0; c < m.period / 4; c++) {
+    expect(mm.period).toBe(motifCells(motif, n).length * 4);
+    for (let c = 0; c < mm.period / 4; c++) {
       for (let k = 0; k < n; k++) {
-        const pos = [0, 1, 2, 3].map((i) => cellAt(w, c * 4 + i, k).pos);
-        const edgeOutside = !inFlower(c, k, n) && inFlower(c, k + 1, n);
-        if (inFlower(c, k, n)) {
+        const pos = [0, 1, 2, 3].map((i) => cellAt(ww, c * 4 + i, k).pos);
+        const edgeOutside = !inFlower(c, k, n, motif) && inFlower(c, k + 1, n, motif);
+        if (inFlower(c, k, n, motif)) {
           expect(pos).toEqual([-1, 0, -1, 0]);
           flower++;
         } else if (edgeOutside) {
@@ -242,9 +249,25 @@ describe('花罗', () => {
         }
       }
     }
-    // 菱形：1 + 5 + 9 + 5 + 1 格。
-    expect(flower).toBe(21);
-    expect(ground).toBeGreaterThan(flower);
+    expect(flower).toBeGreaterThan(0);
+    expect(ground).toBeGreaterThan(0);
+    if (motif === DEFAULT_MOTIF) {
+      // 菱形：1 + 5 + 9 + 5 + 1 格。
+      expect(flower).toBe(21);
+      expect(ground).toBeGreaterThan(flower);
+    }
+  });
+
+  it('花样各不相同，网格都是 11 根宽；绞经数不同时居中裁切', () => {
+    const seen = new Set<string>();
+    for (const motif of MOTIF_IDS) {
+      const grid = motifCells(motif);
+      expect(grid.every((row) => row.length === MOTIF_WIDTH)).toBe(true);
+      seen.add(JSON.stringify(grid));
+    }
+    expect(seen.size).toBe(MOTIF_IDS.length);
+    expect(motifCells('ling', 9)[2]).toEqual(Array(9).fill(true));
+    expect(motifCells('ling', 13)[2]).toEqual([false, false, ...Array(9).fill(true), false, false]);
   });
 
   it('花纹区 motif 与走向一致：花部的绞经第 3 梭绕左邻，花部之外不会', () => {
@@ -262,7 +285,7 @@ describe('花罗', () => {
     expect(validateWeave(bad).join()).toContain('motif');
   });
 
-  it('菱形左右对称、上下对称', () => {
+  it('默认的菱形左右对称、上下对称', () => {
     const cycles = m.period / 4;
     for (let c = 0; c < cycles; c++) {
       for (let k = 0; k < n; k++) {
@@ -274,6 +297,7 @@ describe('花罗', () => {
 
   it('边缘处没有两根绞经在同一梭绕同一根地经', () => {
     expect(validateWeave(w)).toEqual([]);
+    for (const motif of MOTIF_IDS) expect(validateWeave(hualuo(11, motif)), motif).toEqual([]);
     for (let r = 0; r < m.period; r++) {
       const wrapped = new Set<number>();
       w.groups.forEach((g, gi) => {

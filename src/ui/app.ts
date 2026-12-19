@@ -1,20 +1,23 @@
 import type { Content, StageFacts, WeaveGroupKey } from '../content/types';
 import {
+  MOTIF_IDS,
   STAGES,
   WEAVES,
   WEAVE_IDS,
+  WEAVE_MOTIFS,
   advance,
   buildLoom,
   computeFrame,
   createFrame,
   initialState,
+  motifCells,
   nextStage,
   pickInfo,
   prevStage,
   stageSkipped,
   startOf,
 } from '../core';
-import type { Frame, LoomModel, LoomState, Stage, WeaveId } from '../core';
+import type { Frame, LoomModel, LoomState, MotifId, Stage, WeaveId } from '../core';
 import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
 import { LoomScene, webglAvailable } from '../render/scene';
@@ -22,7 +25,8 @@ import type { PartId } from '../render/scene';
 import { h, icon } from './dom';
 import { LabelLayer } from './labels';
 import type { Rect } from './labels';
-import { formatRoute, parseRoute } from './route';
+import { motifPreview } from './motif';
+import { formatRoute, motifOf, parseRoute } from './route';
 import type { Route } from './route';
 import { load, save } from './storage';
 import { Tour } from './tour';
@@ -33,7 +37,7 @@ type Mode = 'play' | 'pause' | 'step';
 export interface LuoDebug {
   /** 暂停并跳到指定状态。 */
   seek(pick: number, stage: Stage, progress: number): void;
-  state(): LoomState & { weave: WeaveId; view: ViewId; mode: Mode };
+  state(): LoomState & { weave: WeaveId; motif: MotifId | null; view: ViewId; mode: Mode };
   /** 最近一秒内实际绘制的帧数。 */
   fps(): number;
   /** 最近若干帧里，模型计算加网格改写的平均耗时（毫秒）。 */
@@ -86,7 +90,8 @@ const LABEL_ORDER: PartId[] = [
 ];
 
 export class App {
-  private readonly models = new Map<WeaveId, LoomModel>();
+  /** 搭好的织机，按“组织.花样”缓存。 */
+  private readonly models = new Map<string, LoomModel>();
   private model!: LoomModel;
   private frame!: Frame;
   private state!: LoomState;
@@ -133,6 +138,10 @@ export class App {
   private readonly weftSwatch: HTMLElement;
   private readonly viewBtns = new Map<ViewId, HTMLButtonElement>();
   private readonly introEl = h('p', { class: 'weave-intro' });
+  private readonly motifField = h('div', { class: 'field motif' });
+  private readonly motifBtns = new Map<MotifId, HTMLButtonElement>();
+  private readonly motifFig = h('div', { class: 'motif__fig' });
+  private readonly motifDesc = h('p', { class: 'motif__desc' });
   private readonly watchEl = h('p');
   private readonly mechEl = h('p');
   private readonly labelsBtn: HTMLButtonElement;
@@ -319,6 +328,22 @@ export class App {
       },
       t.toggles.highlight,
     );
+    this.motifField.append(
+      h('h2', { class: 'field__label' }, t.motifLabel),
+      segGroup(
+        t.motifLabel,
+        MOTIF_IDS,
+        (id) => t.motifs[id].name,
+        this.motifBtns,
+        (id) => this.navigate({ ...this.route, motif: id }),
+      ),
+      h(
+        'div',
+        { class: 'motif__body' },
+        this.motifFig,
+        h('div', null, this.motifDesc, h('p', { class: 'motif__note' }, t.motifNote)),
+      ),
+    );
     const controls = h(
       'section',
       { class: 'card controls', id: 'controls' },
@@ -361,6 +386,7 @@ export class App {
         ),
       ),
       this.introEl,
+      this.motifField,
       h(
         'div',
         { class: 'field' },
@@ -370,7 +396,7 @@ export class App {
           VIEW_IDS,
           (id) => t.views[id],
           this.viewBtns,
-          (id) => this.navigate({ weave: this.route.weave, view: id }),
+          (id) => this.navigate({ ...this.route, view: id }),
         ),
       ),
       h(
@@ -518,7 +544,7 @@ export class App {
     this.syncTheme();
     this.syncMax();
     this.resize();
-    this.setWeave(this.route.weave);
+    this.setWeave(this.route);
     this.setView(this.route.view, false);
     this.syncMode();
 
@@ -545,6 +571,7 @@ export class App {
       state: () => ({
         ...this.state,
         weave: this.route.weave,
+        motif: motifOf(this.route),
         view: this.route.view,
         mode: this.mode,
       }),
@@ -572,18 +599,22 @@ export class App {
 
   private applyRoute(route: Route, animate: boolean): void {
     const weaveChanged = route.weave !== this.route.weave;
+    const motifChanged = motifOf(route) !== motifOf(this.route);
     const viewChanged = route.view !== this.route.view;
     this.route = route;
-    if (weaveChanged) this.setWeave(route.weave);
+    if (weaveChanged || motifChanged) this.setWeave(route);
     if (weaveChanged || viewChanged) this.setView(route.view, animate && !weaveChanged);
     if (viewChanged && route.view === 'heald') this.tour?.notify('heald');
   }
 
-  private setWeave(id: WeaveId): void {
-    let model = this.models.get(id);
+  private setWeave(route: Route): void {
+    const id = route.weave;
+    const motif = motifOf(route);
+    const cacheKey = motif ? `${id}.${motif}` : id;
+    let model = this.models.get(cacheKey);
     if (!model) {
-      model = buildLoom(WEAVES[id]());
-      this.models.set(id, model);
+      model = buildLoom(WEAVES[id](motif ?? undefined));
+      this.models.set(cacheKey, model);
     }
     this.model = model;
     this.frame = createFrame(model);
@@ -599,6 +630,7 @@ export class App {
     this.mechEl.textContent = copy.mechanism;
     document.title = t.docTitle(copy.name);
     for (const [key, b] of this.weaveBtns) b.setAttribute('aria-pressed', String(key === id));
+    this.showMotif(id, motif, model.weave.groups.length);
 
     this.scene?.setModel(model);
     this.weftSwatch.setAttribute(
@@ -629,6 +661,22 @@ export class App {
     this.syncMode();
     this.applyState(true);
     this.schedule();
+  }
+
+  /** 花样选择：组织能换花样时显示按钮、小图和说明，否则整块隐藏。 */
+  private showMotif(id: WeaveId, motif: MotifId | null, doupCount: number): void {
+    this.motifField.hidden = !motif;
+    if (!motif) return;
+    const options = WEAVE_MOTIFS[id] ?? [];
+    for (const [key, b] of this.motifBtns) {
+      b.hidden = !options.includes(key);
+      b.setAttribute('aria-pressed', String(key === motif));
+    }
+    const copy = this.t.motifs[motif];
+    this.motifFig.replaceChildren(
+      motifPreview(motifCells(motif, doupCount), this.t.motifPreview(copy.name)),
+    );
+    this.motifDesc.textContent = copy.desc;
   }
 
   private partName(id: PartId): string {
@@ -785,7 +833,7 @@ export class App {
     if (this.cpu.length > 120) this.cpu.shift();
 
     const { pick, stage, progress } = this.state;
-    const key = `${this.route.weave}:${pick}:${stage}`;
+    const key = `${this.route.weave}.${motifOf(this.route) ?? ''}:${pick}:${stage}`;
     const current = this.stepBtns.get(stage);
     current?.style.setProperty('--p', progress.toFixed(3));
     if (key === this.shownKey && !force) return;
@@ -834,8 +882,10 @@ export class App {
   /** 画布的文字替代：组织、阶段和说明，放在 DOM 里给读屏软件。 */
   private describe(): void {
     const { t } = this;
+    const motif = motifOf(this.route);
+    const name = t.weaves[this.route.weave].name;
     this.sceneDesc.textContent = t.viewport.describe(
-      t.weaves[this.route.weave].name,
+      motif ? `${name}（${t.motifs[motif].name}）` : name,
       this.captionEl.textContent ?? '',
       this.explainEl.textContent ?? '',
       t.views[this.route.view],

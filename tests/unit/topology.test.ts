@@ -3,7 +3,7 @@ import { DIM, cellAt, computeFrame, gapOf } from '../../src/core';
 import { mod } from '../../src/core/math';
 import type { Frame, LoomModel, LoomState } from '../../src/core';
 import { atZ, weftYAtX } from './helpers/geometry';
-import { WEAVE_IDS, loomOf, stageStarts } from './helpers/sim';
+import { VARIANTS, loomOf, stageStarts } from './helpers/sim';
 
 /** 布面上第 row 梭纬线的 z。 */
 function rowZ(frame: Frame, row: number): number | undefined {
@@ -108,7 +108,7 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
   return { rows, crossings };
 }
 
-describe.each(WEAVE_IDS)('%s：布面拓扑', (id) => {
+describe.each(VARIANTS)('%s：布面拓扑', (id) => {
   const model = loomOf(id);
 
   it('每根纬线上下的经线与定义一致；每个绞口处绞经在纬线之上、地经之下', () => {

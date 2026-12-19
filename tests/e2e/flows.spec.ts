@@ -74,6 +74,58 @@ test.describe('基本流程', () => {
     await expect(legend.getByRole('button', { name: '彩纬' })).toBeHidden();
   });
 
+  test('花样：只在花罗下出现，切换写进地址栏，换视角时保留，前进后退可用', async ({ page }) => {
+    await open(page, '#si-all');
+    const field = page.getByRole('group', { name: '花样' });
+    await expect(field).toBeHidden();
+
+    await page.getByRole('button', { name: '花罗', exact: true }).click();
+    await expect(page).toHaveURL(/#hua-all$/);
+    await expect(field).toBeVisible();
+    await expect(field.getByRole('button', { name: '菱纹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByRole('img', { name: /菱纹花样的一个循环/ })).toBeVisible();
+
+    await field.getByRole('button', { name: '回纹' }).click();
+    await expect(page).toHaveURL(/#hua\.hui-all$/);
+    await expect(field.getByRole('button', { name: '回纹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(field.getByRole('button', { name: '菱纹' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await expect(page.locator('.motif__desc')).toContainText('回');
+    await expect(page.getByRole('img', { name: /回纹花样的一个循环/ })).toBeVisible();
+    expect((await state(page)).motif).toBe('hui');
+
+    await page.getByRole('button', { name: '俯视布面' }).click();
+    await expect(page).toHaveURL(/#hua\.hui-top$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#hua\.hui-all$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/#hua-all$/);
+    await expect(field.getByRole('button', { name: '菱纹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect((await state(page)).motif).toBe('ling');
+
+    // 直接打开带花样的链接；换到别的组织时花样一栏消失。
+    await open(page, '#hua.sanhua-fell');
+    await expect(field.getByRole('button', { name: '散花' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await page.getByRole('button', { name: '直罗' }).click();
+    await expect(page).toHaveURL(/#zhi-fell$/);
+    await expect(field).toBeHidden();
+    expect((await state(page)).motif).toBeNull();
+  });
+
   test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {
     await open(page, '#heng3-all');
     await page.getByRole('button', { name: '暂停' }).click();

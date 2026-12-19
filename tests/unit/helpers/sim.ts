@@ -1,15 +1,34 @@
-import { STAGES, WEAVES, WEAVE_IDS, buildLoom, initialState, nextStage } from '../../../src/core';
-import type { LoomModel, LoomState, WeaveId } from '../../../src/core';
+import {
+  STAGES,
+  WEAVES,
+  WEAVE_IDS,
+  WEAVE_MOTIFS,
+  buildLoom,
+  initialState,
+  nextStage,
+} from '../../../src/core';
+import type { LoomModel, LoomState, MotifId, WeaveId } from '../../../src/core';
 
 export { WEAVE_IDS };
 
-const cache = new Map<WeaveId, LoomModel>();
+/**
+ * 所有组织加上每种非默认花样，例如 `hualuo.bei`。
+ * 需要逐一过模拟、拓扑检查的地方用它代替 WEAVE_IDS。
+ */
+export const VARIANTS: string[] = WEAVE_IDS.flatMap((id) => [
+  id,
+  ...(WEAVE_MOTIFS[id] ?? []).slice(1).map((m) => `${id}.${m}`),
+]);
 
-export function loomOf(id: WeaveId): LoomModel {
-  let model = cache.get(id);
+const cache = new Map<string, LoomModel>();
+
+/** 组织（可带花样，如 `hualuo.hui`）对应的织机模型，带缓存。 */
+export function loomOf(key: WeaveId | string): LoomModel {
+  let model = cache.get(key);
   if (!model) {
-    model = buildLoom(WEAVES[id]());
-    cache.set(id, model);
+    const [id, motif] = key.split('.') as [WeaveId, MotifId | undefined];
+    model = buildLoom(WEAVES[id](motif));
+    cache.set(key, model);
   }
   return model;
 }

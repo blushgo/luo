@@ -1,20 +1,20 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
+import { DEFAULT_MOTIF, motifCells } from './motifs';
+import type { MotifId } from './motifs';
 import { NET_CYCLE, netLayout } from './sijing';
 
-/** 菱形每个循环的半宽（以绞经根数计）：1、5、9、5、1 根。 */
-const DIAMOND_HALF_WIDTHS = [0, 2, 4, 2, 0];
-/** 菱形之后留一个四梭循环的素地，再重复。 */
-const BLANK_CYCLES = 1;
-
 /**
- * 花罗的花纹：第 cycle 个四梭循环里，第 doup 根绞经是否在花纹区。
- * 菱形是示意花样，不对应具体文物。
+ * 花罗的花纹：花样 motif 的第 cycle 个四梭循环里，第 doup 根绞经是否在花纹区。
+ * 超出网格的循环或绞经都算地部。花样是示意，不对应具体文物。
  */
-export function inFlower(cycle: number, doup: number, doupCount: number): boolean {
-  const half = DIAMOND_HALF_WIDTHS[cycle];
-  if (half === undefined) return false;
-  return Math.abs(doup - (doupCount - 1) / 2) <= half;
+export function inFlower(
+  cycle: number,
+  doup: number,
+  doupCount: number,
+  motif: MotifId = DEFAULT_MOTIF,
+): boolean {
+  return motifCells(motif, doupCount)[cycle]?.[doup] === true;
 }
 
 /**
@@ -25,33 +25,34 @@ export function inFlower(cycle: number, doup: number, doupCount: number): boolea
  * 两根会抢同一根地经，所以外侧那根这一梭留在原位。
  * 每根绞经走哪边由花纹决定，综不再整片同动。
  *
- * 循环的相位这样安排：开场时一个完整的菱形正好在布面上。
+ * 花样见 {@link motifCells}；默认是菱纹，循环的相位让开场时一个完整的菱形正好在布面上。
  */
-export function hualuo(doupCount = 11): WeaveDef {
-  const cycles = DIAMOND_HALF_WIDTHS.length + BLANK_CYCLES;
+export function hualuo(doupCount = 11, motif: MotifId = DEFAULT_MOTIF): WeaveDef {
+  const grid = motifCells(motif, doupCount);
+  const flower = (c: number, k: number): boolean => grid[c]?.[k] === true;
   const picks: PickCell[][] = [];
-  const motif: boolean[][] = [];
-  for (let c = 0; c < cycles; c++) {
+  const cells: boolean[][] = [];
+  grid.forEach((cycleRow, c) => {
     for (let i = 0; i < 4; i++) {
       const row: PickCell[] = [];
-      motif.push(Array.from({ length: doupCount }, (_, k) => inFlower(c, k, doupCount)));
+      cells.push([...cycleRow]);
       for (let k = 0; k < doupCount; k++) {
         let next = { ...(NET_CYCLE[i] as PickCell) };
         if (i === 2) {
-          if (inFlower(c, k, doupCount)) next = cell(-1, true);
-          else if (inFlower(c, k + 1, doupCount)) next = cell(0, true);
+          if (flower(c, k)) next = cell(-1, true);
+          else if (flower(c, k + 1)) next = cell(0, true);
         }
         row.push(next);
       }
       picks.push(row);
     }
-  }
+  });
   return {
     id: 'hualuo',
     ...netLayout(doupCount),
     picks,
     beater: 'sword',
     clothLength: 15,
-    motif,
+    motif: cells,
   };
 }

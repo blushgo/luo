@@ -773,6 +773,55 @@ button {
   border-left: 3px solid var(--accent);
 }
 
+/* —— 花样 —— */
+
+.motif__body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+
+.motif__fig {
+  flex: none;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  line-height: 0;
+}
+
+.motif__svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.motif-cell--flower {
+  fill: var(--doup);
+}
+
+.motif-cell--ground {
+  fill: var(--line);
+}
+
+.motif__body > div:last-child {
+  flex: 1 1 14em;
+  min-width: 0;
+}
+
+.motif__desc {
+  margin: 0;
+}
+
+.motif__note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

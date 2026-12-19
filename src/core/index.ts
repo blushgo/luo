@@ -16,13 +16,18 @@ export {
   stateAtTime,
 } from './timeline';
 export {
+  DEFAULT_MOTIF,
+  MOTIF_IDS,
+  MOTIF_WIDTH,
   WEAVES,
   WEAVE_IDS,
+  WEAVE_MOTIFS,
   gauze,
   hengluo,
   hualuo,
   inFlower,
   jiaohua,
+  motifCells,
   pinghua,
   sanjing,
   sijing,
@@ -30,4 +35,4 @@ export {
   zhiluo,
   zhuanghua,
 } from './weaves';
-export type { WeaveId } from './weaves';
+export type { MotifId, WeaveId } from './weaves';

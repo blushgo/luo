@@ -18,6 +18,8 @@ export type WeaveKey =
   | 'jiaohua'
   | 'zhijin'
   | 'zhuanghua';
+/** 花罗可选的花样。 */
+export type MotifKey = 'ling' | 'bei' | 'sheng' | 'gui' | 'hui' | 'sanhua';
 /** 组织按钮分成几排：素织、绞纹起花、加纬显花。 */
 export type WeaveGroupKey = 'plain' | 'figured' | 'brocade';
 /** 附加纬的两种投法：通梭（织金）、挖梭（妆花）。 */
@@ -115,6 +117,13 @@ export interface Content {
   weaveLabel: string;
   weaveGroups: Record<WeaveGroupKey, string>;
   weaves: Record<WeaveKey, { name: string; intro: string; watch: string; mechanism: string }>;
+  /** 花样选择（只在能换花样的组织下出现）。 */
+  motifLabel: string;
+  motifs: Record<MotifKey, { name: string; desc: string }>;
+  /** 花样小图下的说明：一格代表什么。 */
+  motifNote: string;
+  /** 花样小图的文字替代。 */
+  motifPreview: (name: string) => string;
   viewLabel: string;
   views: Record<ViewKey, string>;
   toggles: { labels: string; highlight: string };

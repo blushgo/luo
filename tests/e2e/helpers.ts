@@ -30,6 +30,7 @@ interface State {
   stage: Stage;
   progress: number;
   weave: string;
+  motif: string | null;
   view: string;
   mode: 'play' | 'pause' | 'step';
 }

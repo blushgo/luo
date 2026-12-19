@@ -3,7 +3,8 @@ import { VIEWS, WEAVES, expectLabelsApart, open, prime, seek } from './helpers';
 import type { Stage } from './helpers';
 
 /**
- * 视觉回归：11 种组织 × 5 个视角，桌面与手机各一套基线（共 110 张）。
+ * 视觉回归：11 种组织 × 5 个视角，再加花罗另外 5 种花样的俯视布面；
+ * 桌面与手机各一套基线（共 120 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -54,4 +55,27 @@ for (const weave of WEAVES) {
       await expect(page.locator('#viewport')).toHaveScreenshot(`${weave.id}-${view.id}.png`);
     });
   }
+}
+
+/** 花罗的其余花样：只看俯视布面，同时检查花样小图。 */
+const MOTIFS = [
+  { id: 'bei', name: '杯纹' },
+  { id: 'sheng', name: '方胜' },
+  { id: 'gui', name: '龟背' },
+  { id: 'hui', name: '回纹' },
+  { id: 'sanhua', name: '散花' },
+] as const;
+
+for (const motif of MOTIFS) {
+  test(`花罗 · ${motif.name} · 俯视布面`, async ({ page }) => {
+    await prime(page);
+    await open(page, `#hua.${motif.id}-top`);
+    await seek(page, PICK.hualuo ?? 0, 'beat', 0.6);
+    await page.evaluate(() => document.fonts.ready);
+    await expectLabelsApart(page);
+    await expect(
+      page.getByRole('img', { name: `${motif.name}花样的一个循环，深色格是花部` }),
+    ).toBeVisible();
+    await expect(page.locator('#viewport')).toHaveScreenshot(`hualuo-${motif.id}-top.png`);
+  });
 }

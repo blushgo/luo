@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { headingChars } from '../../src/content/headings';
 import type { StageFacts } from '../../src/content/types';
 import { zhCN } from '../../src/content/zh-CN';
-import { STAGES, WEAVE_IDS } from '../../src/core';
+import { MOTIF_IDS, STAGES, WEAVE_IDS, WEAVE_MOTIFS } from '../../src/core';
 import { VIEW_IDS } from '../../src/render/camera';
 import { PART_IDS } from '../../src/render/scene';
-import { DEFAULT_ROUTE, WEAVE_SLUGS, formatRoute, parseRoute } from '../../src/ui/route';
+import { DEFAULT_ROUTE, WEAVE_SLUGS, formatRoute, motifOf, parseRoute } from '../../src/ui/route';
 
 /** 把文案对象里所有的字符串收集起来（函数不调用）。 */
 function strings(value: unknown, out: string[] = []): string[] {
@@ -40,6 +40,21 @@ describe('文案', () => {
       for (const text of [w.name, w.intro, w.watch, w.mechanism]) {
         expect(text.trim().length, id).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it('每种花样都有名称和一句描述，描述不涉及文物和年代', () => {
+    for (const id of MOTIF_IDS) {
+      const m = zhCN.motifs[id];
+      expect(m.name.trim().length, id).toBeGreaterThan(0);
+      expect(m.desc.trim().length, id).toBeGreaterThan(0);
+      expect(m.desc, id).not.toMatch(/\d{3,4}|出土|墓|朝|代表/);
+    }
+    expect(zhCN.motifNote).toContain('示意');
+    expect(zhCN.motifPreview('杯纹')).toContain('杯纹');
+    // 能换花样的组织，其简介不应写死某一种花样。
+    for (const id of Object.keys(WEAVE_MOTIFS) as (keyof typeof WEAVE_MOTIFS)[]) {
+      expect(zhCN.weaves[id].watch).toContain('花样');
     }
   });
 
@@ -114,6 +129,35 @@ describe('地址栏状态', () => {
     }
     expect(seen.size).toBe(WEAVE_IDS.length * VIEW_IDS.length);
     expect(formatRoute({ weave: 'sijing', view: 'heald' })).toBe('#si-heald');
+  });
+
+  it('每种花样 × 每个视角都能写出再读回；默认花样不写进地址', () => {
+    const seen = new Set<string>();
+    for (const weave of WEAVE_IDS) {
+      const options = WEAVE_MOTIFS[weave] ?? [];
+      for (const [i, motif] of options.entries()) {
+        for (const view of VIEW_IDS) {
+          const hash = formatRoute({ weave, view, motif });
+          const back = parseRoute(hash);
+          expect(motifOf(back)).toBe(motif);
+          expect(back).toEqual(i === 0 ? { weave, view } : { weave, view, motif });
+          seen.add(hash);
+        }
+      }
+    }
+    expect(seen.size).toBe(MOTIF_IDS.length * VIEW_IDS.length);
+    expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'bei' })).toBe('#hua.bei-top');
+    expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'ling' })).toBe('#hua-top');
+  });
+
+  it('花样只对能换花样的组织有效，认不出的花样退回默认', () => {
+    expect(parseRoute('#hua.hui-fell')).toEqual({ weave: 'hualuo', view: 'fell', motif: 'hui' });
+    expect(parseRoute('#hua.nope-fell')).toEqual({ weave: 'hualuo', view: 'fell' });
+    expect(parseRoute('#hua.ling-fell')).toEqual({ weave: 'hualuo', view: 'fell' });
+    expect(parseRoute('#sha.bei-top')).toEqual({ weave: 'gauze', view: 'top' });
+    expect(motifOf({ weave: 'gauze', view: 'top', motif: 'bei' })).toBeNull();
+    expect(motifOf({ weave: 'hualuo', view: 'top' })).toBe('ling');
+    expect(formatRoute({ weave: 'gauze', view: 'top', motif: 'bei' })).toBe('#sha-top');
   });
 
   it('认不出的 hash 退回默认值，只认出一半时保留那一半', () => {

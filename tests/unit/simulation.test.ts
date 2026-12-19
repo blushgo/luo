@@ -10,7 +10,7 @@ import {
 } from '../../src/core';
 import type { Frame, LoomModel, LoomState, Stage } from '../../src/core';
 import { maxPointShift, polylineDistance, polylineDistanceBrute } from './helpers/geometry';
-import { WEAVE_IDS, loomOf } from './helpers/sim';
+import { VARIANTS, loomOf } from './helpers/sim';
 
 const FPS = 60;
 const SECONDS = 60;
@@ -50,7 +50,7 @@ function nearPairs(model: LoomModel): [number, number][] {
   return pairs;
 }
 
-describe.each(WEAVE_IDS)('%s：60 秒模拟', (id) => {
+describe.each(VARIANTS)('%s：60 秒模拟', (id) => {
   const model = loomOf(id);
   const pairs = nearPairs(model);
 
