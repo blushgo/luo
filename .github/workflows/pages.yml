@@ -54,9 +54,22 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
-      - uses: actions/upload-pages-artifact@v3
+      # 等同于 actions/upload-pages-artifact：把站点打成 artifact.tar，以 github-pages 为名上传。
+      # 不直接用它，是因为它在 macOS 上要 GNU tar（gtar），自托管的 Mac 上通常没有。
+      - name: 打包站点
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -h -C dist -cvf "$RUNNER_TEMP/artifact.tar" .
+          else
+            tar --dereference --hard-dereference -C dist -cvf "$RUNNER_TEMP/artifact.tar" .
+          fi
+
+      - uses: actions/upload-artifact@v4
         with:
-          path: dist
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
 
   deploy:
     name: 发布
