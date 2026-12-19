@@ -318,6 +318,23 @@ export const zhCN: Content = {
   motifScaleNote: (scale, doups, picks, visible) =>
     `放大 ${scale} 倍：一格改用 ${scale} 根绞经、${scale} 个四梭循环，一个花样要 ${doups} 根绞经、${picks} 梭。花样比三维画面里的织机宽，画面里只看得见中间 ${visible} 根绞经那一段；整个花样见下面的“织成的布”。放大时斜边按格子重新顺过，仍是示意。`,
   motifWithScale: (name, scale) => (scale === 1 ? name : `${name}，放大 ${scale} 倍`),
+  motifCustom: {
+    button: '自己画',
+    name: '自己画的',
+    desc: '照这套织法的规则，由你画的格子推出织机怎么动、布面什么样。和内置花样一样，只是示意。',
+    help: '点一下格子，在花部和地部之间切换；按住拖动可以连着画。用键盘时，方向键移动，空格键切换。横向是织造的先后，一格四梭；竖向是一根根绞经。画好的花样马上用到上面的织机和下面的“织成的布”。',
+    gridLabel: '画花样的格子，选中的格是花部',
+    cell: (cycle, doup) => `第 ${cycle} 格，第 ${doup} 根绞经`,
+    clear: '清空',
+    invert: '花地对调',
+    mirror: '上下对称',
+    restart: (name) => `照“${name}”重画`,
+    lengthLabel: '循环长度',
+    length: (rows) => `${rows} 格（${rows * 4} 梭）`,
+    shorter: '短一格',
+    longer: '长一格',
+    share: '画好的花样记在网址里，复制网址就能分享。',
+  },
   viewLabel: '视角',
   views: viewNames,
   toggles: {

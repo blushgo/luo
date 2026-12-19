@@ -1,7 +1,7 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { DEFAULT_MOTIF, motifCells } from './motifs';
-import type { MotifId, MotifScale } from './motifs';
+import type { Motif, MotifScale } from './motifs';
 import { NET_CYCLE, netLayout } from './sijing';
 
 /**
@@ -12,7 +12,7 @@ export function inFlower(
   cycle: number,
   doup: number,
   doupCount: number,
-  motif: MotifId = DEFAULT_MOTIF,
+  motif: Motif = DEFAULT_MOTIF,
   scale: MotifScale = 1,
 ): boolean {
   return motifCells(motif, doupCount, scale)[cycle]?.[doup] === true;
@@ -30,7 +30,7 @@ export function inFlower(
  */
 export function hualuo(
   doupCount = 11,
-  motif: MotifId = DEFAULT_MOTIF,
+  motif: Motif = DEFAULT_MOTIF,
   scale: MotifScale = 1,
 ): WeaveDef {
   const grid = motifCells(motif, doupCount, scale);

@@ -30,6 +30,19 @@ test('axe：引导气泡和降级页也没有严重问题', async ({ page }) => 
   expect(bad.map((v) => v.id)).toEqual([]);
 });
 
+test('axe：自己画花样的格子和按钮也没有严重问题', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await prime(page);
+  await open(page, '#hua.x0f83062023060f8000-top');
+  await expect(page.getByRole('grid')).toBeVisible();
+  await page.getByRole('gridcell', { name: '第 1 格，第 1 根绞经', exact: true }).focus();
+  const results = await new AxeBuilder({ page }).withTags(TAGS).include('.motif').analyze();
+  const bad = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+  expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual(
+    [],
+  );
+});
+
 test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布有文字替代', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await prime(page);
@@ -52,7 +65,8 @@ test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布
 test('触摸目标不小于 40px', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await prime(page);
-  await open(page);
+  // 打开“自己画”，让花样按钮和画花样的工具按钮也在检查之列。
+  await open(page, '#hua.x0f83062023060f8000-top');
   const small = await page.evaluate(() => {
     const out: string[] = [];
     for (const el of document.querySelectorAll<HTMLElement>('button, input, a[href]')) {

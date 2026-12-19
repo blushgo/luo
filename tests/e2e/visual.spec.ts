@@ -5,7 +5,7 @@ import type { Stage } from './helpers';
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面，
  * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），和放大花样的三张；
- * 桌面与手机各一套基线（共 180 张）。
+ * 桌面与手机各一套基线（共 184 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -135,3 +135,23 @@ for (const [slug, id, file] of [
     await expect(page.locator('#cloth')).toHaveScreenshot(file);
   });
 }
+
+/** 自己画的花样（一个粗的叉）：画花样的格子，和罗地平纹花织成的布远看。 */
+const DRAWN = 'x60330618c0d80700d818c306';
+
+test('花罗 · 自己画 · 画花样的格子', async ({ page }) => {
+  await prime(page);
+  await open(page, `#hua.${DRAWN}-top`);
+  await page.evaluate(() => document.fonts.ready);
+  const field = page.locator('.motif');
+  await field.scrollIntoViewIfNeeded();
+  await expect(field).toHaveScreenshot('motif-editor.png');
+});
+
+test('罗地平纹花 · 自己画 · 织成的布 · cloth-pinghua-drawn-far.png', async ({ page }) => {
+  await prime(page, { tour: '1', clothZoom: 'far', clothColors: 'natural' });
+  await open(page, `#ping.${DRAWN}-top`);
+  await page.evaluate(() => document.fonts.ready);
+  await clothReady(page);
+  await expect(page.locator('#cloth')).toHaveScreenshot('cloth-pinghua-drawn-far.png');
+});

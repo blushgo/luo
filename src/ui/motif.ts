@@ -1,3 +1,7 @@
+import { isCustomMotif } from '../core';
+import type { Motif } from '../core';
+import type { Content } from '../content/types';
+
 const SVG = 'http://www.w3.org/2000/svg';
 
 /** 小图里一格的宽高：一格是四梭 × 一根绞经，和俯视布面里的比例大致相同。 */
@@ -48,4 +52,9 @@ export function motifPreview(
     svg.append(frame);
   }
   return svg;
+}
+
+/** 花样的名字和说明：内置花样查表，自己画的花样用统一的称呼。 */
+export function motifCopy(t: Content, motif: Motif): { name: string; desc: string } {
+  return isCustomMotif(motif) ? t.motifCustom : t.motifs[motif];
 }

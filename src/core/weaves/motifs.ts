@@ -21,6 +21,52 @@ export const DEFAULT_MOTIF: MotifId = 'ling';
 /** 网格宽度：花样按 11 根绞经设计；绞经数不同时居中裁切或补地。 */
 export const MOTIF_WIDTH = 11;
 
+/** 自己画的花样最多几行（几个四梭循环）。 */
+export const CUSTOM_MAX_ROWS = 16;
+
+/**
+ * 自己画的花样，写成一串字：`x` 后面每行三位十六进制数，
+ * 11 位从高到低依次是第 0–10 根绞经，1 为花部。例如 `x020` 是只有中间一格花部的一行。
+ * 这样整个花样能写进地址栏，复制网址就能分享。
+ */
+export type CustomMotif = `x${string}`;
+
+/** 花样：内置花样的标识符，或自己画的花样。 */
+export type Motif = MotifId | CustomMotif;
+
+const CUSTOM_RE = /^x(?:[0-7][0-9a-f]{2})+$/;
+
+/** 这串字是不是一个合法的自己画的花样（行数 1 到 CUSTOM_MAX_ROWS）。 */
+export function isCustomMotif(m: string | null | undefined): m is CustomMotif {
+  return typeof m === 'string' && CUSTOM_RE.test(m) && (m.length - 1) / 3 <= CUSTOM_MAX_ROWS;
+}
+
+/**
+ * 把网格写成一串字：`grid[c][k]` 为第 c 个四梭循环里第 k 根绞经是否在花部。
+ * 每行按 MOTIF_WIDTH 根绞经取，多出的忽略、不足的算地部；行数须在 1 到 CUSTOM_MAX_ROWS 之间。
+ */
+export function encodeMotif(grid: readonly (readonly boolean[])[]): CustomMotif {
+  if (grid.length < 1 || grid.length > CUSTOM_MAX_ROWS)
+    throw new Error(`花样的行数须在 1 到 ${CUSTOM_MAX_ROWS} 之间`);
+  const rows = grid.map((row) => {
+    let v = 0;
+    for (let k = 0; k < MOTIF_WIDTH; k++) if (row[k] === true) v |= 1 << (MOTIF_WIDTH - 1 - k);
+    return v.toString(16).padStart(3, '0');
+  });
+  return `x${rows.join('')}`;
+}
+
+/** 把一串字读回网格；不合法时返回 null。 */
+export function decodeMotif(code: string): boolean[][] | null {
+  if (!isCustomMotif(code)) return null;
+  const out: boolean[][] = [];
+  for (let i = 1; i < code.length; i += 3) {
+    const v = parseInt(code.slice(i, i + 3), 16);
+    out.push(Array.from({ length: MOTIF_WIDTH }, (_, k) => (v >> (MOTIF_WIDTH - 1 - k)) % 2 === 1));
+  }
+  return out;
+}
+
 const GRIDS: Record<MotifId, readonly string[]> = {
   // 菱纹：一个菱形，之后留一个循环的素地。
   ling: [
@@ -151,14 +197,24 @@ function scale3x(g: Grid): Grid {
 }
 
 const scaled = new Map<string, Grid>();
+/** 缓存上限：自己画的时候每改一笔就是一个新花样，旧的不必都留着。 */
+const CACHE_MAX = 64;
+
+/** 花样原大的网格。认不出的花样退回默认花样。 */
+function baseGrid(id: Motif): Grid {
+  if (isCustomMotif(id)) return decodeMotif(id) ?? baseGrid(DEFAULT_MOTIF);
+  const rows = (GRIDS as Record<string, readonly string[] | undefined>)[id] ?? GRIDS[DEFAULT_MOTIF];
+  return rows.map((row) => Array.from(row, (ch) => ch === '#'));
+}
 
 /** 整张花样网格（未裁切）：宽 MOTIF_WIDTH × scale，高为原行数 × scale。 */
-export function motifGrid(id: MotifId, scale: MotifScale = 1): Grid {
+export function motifGrid(id: Motif, scale: MotifScale = 1): Grid {
   const key = `${id}.${scale}`;
   let g = scaled.get(key);
   if (!g) {
-    const base = GRIDS[id].map((row) => Array.from(row, (ch) => ch === '#'));
+    const base = baseGrid(id);
     g = scale === 1 ? base : scale === 2 ? scale2x(base) : scale3x(base);
+    if (scaled.size >= CACHE_MAX) scaled.clear();
     scaled.set(key, g);
   }
   return g;
@@ -170,7 +226,7 @@ export function motifGrid(id: MotifId, scale: MotifScale = 1): Grid {
  * 放大后网格比织机宽，三维画面里就只剩中间一段；“织成的布”按整个网格宽度建模。
  */
 export function motifCells(
-  id: MotifId,
+  id: Motif,
   doupCount: number = MOTIF_WIDTH,
   scale: MotifScale = 1,
 ): boolean[][] {

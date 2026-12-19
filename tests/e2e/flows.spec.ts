@@ -216,6 +216,123 @@ test.describe('基本流程', () => {
     expect((await state(page)).scale).toBeNull();
   });
 
+  test('自己画花样：点、键盘、对称、长短、清空、对调都写进地址栏，不加历史；刷新和再次打开都还在', async ({
+    page,
+  }) => {
+    await open(page, '#hua.gui-top');
+    const field = page.getByRole('group', { name: '花样', exact: true });
+    const grid = page.getByRole('grid', { name: /画花样的格子/ });
+    await expect(grid).toBeHidden();
+
+    // 第一次打开拿刚才看的内置花样（龟背）当底稿。
+    await field.getByRole('button', { name: '自己画' }).click();
+    const gui = 'x0f83062023060f8000';
+    await expect(page).toHaveURL(new RegExp(`#hua\\.${gui}-top$`));
+    await expect(field.getByRole('button', { name: '自己画' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(field.getByRole('button', { name: '龟背' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    await expect(grid).toBeVisible();
+    await expect(page.getByRole('gridcell')).toHaveCount(6 * 11);
+    await expect(page.locator('.editor__length')).toHaveText('6 格（24 梭）');
+    expect((await state(page)).motif).toBe(gui);
+    await expect(page.locator('#scene-desc')).toContainText('花罗（自己画的）');
+
+    const cell = (c: number, k: number) =>
+      page.getByRole('gridcell', { name: `第 ${c} 格，第 ${k} 根绞经`, exact: true });
+    const before = await page.evaluate(() => window.history.length);
+
+    // 点一下：第 6 格第 1 根变成花部。
+    await expect(cell(6, 1)).toHaveAttribute('aria-selected', 'false');
+    await cell(6, 1).click();
+    await expect(cell(6, 1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/#hua\.x0f83062023060f8400-top$/);
+
+    // 键盘：方向键移动，空格切换（不触发播放暂停）。
+    const mode = (await state(page)).mode;
+    await page.keyboard.press('ArrowDown');
+    await expect(cell(6, 2)).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(cell(6, 2)).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/#hua\.x0f83062023060f8600-top$/);
+    expect((await state(page)).mode).toBe(mode);
+
+    // 上下对称：画第 3 根时，第 9 根跟着变。
+    const mirror = page.getByRole('button', { name: '上下对称' });
+    await mirror.click();
+    await expect(mirror).toHaveAttribute('aria-pressed', 'true');
+    await cell(6, 3).click();
+    await expect(cell(6, 9)).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/#hua\.x0f83062023060f8704-top$/);
+
+    // 画了这么多笔，历史记录一条没加。
+    expect(await page.evaluate(() => window.history.length)).toBe(before);
+
+    // 循环长度：长一格补地部，短到两格为止。
+    await page.getByRole('button', { name: '长一格' }).click();
+    await expect(page.locator('.editor__length')).toHaveText('7 格（28 梭）');
+    await expect(page).toHaveURL(/#hua\.x0f83062023060f8704000-top$/);
+    const shorter = page.getByRole('button', { name: '短一格' });
+    for (let i = 0; i < 5; i++) await shorter.click();
+    await expect(page.locator('.editor__length')).toHaveText('2 格（8 梭）');
+    await expect(shorter).toBeDisabled();
+    await expect(page).toHaveURL(/#hua\.x0f8306-top$/);
+
+    // 清空、花地对调、照龟背重画。
+    await page.getByRole('button', { name: '清空' }).click();
+    await expect(page).toHaveURL(/#hua\.x000000-top$/);
+    await page.getByRole('button', { name: '花地对调' }).click();
+    await expect(page).toHaveURL(/#hua\.x7ff7ff-top$/);
+    await expect(page.locator('.editor__cell.is-flower')).toHaveCount(22);
+    await page.getByRole('button', { name: '照“龟背”重画' }).click();
+    await expect(page).toHaveURL(new RegExp(`#hua\\.${gui}-top$`));
+    await cell(1, 6).click();
+    const drawn = 'x0d83062023060f8000';
+    await expect(page).toHaveURL(new RegExp(`#hua\\.${drawn}-top$`));
+
+    // 放大照样可用；织成的布用画的花样。
+    await page
+      .getByRole('group', { name: '花样大小' })
+      .getByRole('button', { name: '2 倍' })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`#hua\\.${drawn}\\.2-top$`));
+    await expect(grid).toBeVisible();
+    await clothReady(page);
+    await expect(page.locator('.cloth__canvas')).toHaveAttribute(
+      'aria-label',
+      /花罗（自己画的，放大 2 倍）织成后/,
+    );
+
+    // 刷新：从地址栏恢复。
+    await page.reload();
+    await expect(page).toHaveURL(new RegExp(`#hua\\.${drawn}\\.2-top$`));
+    await expect(cell(1, 6)).toHaveAttribute('aria-selected', 'false');
+    expect((await state(page)).scale).toBe(2);
+
+    // 换个组织、换回内置花样，再点“自己画”，回到上次画的。
+    await page.getByRole('button', { name: '平纹地绞花' }).click();
+    await expect(page).toHaveURL(/#jiao-top$/);
+    await expect(grid).toBeHidden();
+    await field.getByRole('button', { name: '自己画' }).click();
+    await expect(page).toHaveURL(new RegExp(`#jiao\\.${drawn}-top$`));
+    await field.getByRole('button', { name: '散花' }).click();
+    await expect(grid).toBeHidden();
+    await field.getByRole('button', { name: '自己画' }).click();
+    await expect(page).toHaveURL(new RegExp(`#jiao\\.${drawn}-top$`));
+    await expect(page.getByRole('button', { name: '照“散花”重画' })).toBeVisible();
+
+    // 坏掉的链接退回默认花样。
+    await open(page, '#hua.x80-top');
+    await expect(field.getByRole('button', { name: '菱纹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
   test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {
     await open(page, '#heng3-all');
     await page.getByRole('button', { name: '暂停' }).click();

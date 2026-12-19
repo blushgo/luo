@@ -11,15 +11,28 @@ import {
   buildLoom,
   computeFrame,
   createFrame,
+  decodeMotif,
+  encodeMotif,
   initialState,
+  isCustomMotif,
   motifCells,
+  motifGrid,
   nextStage,
   pickInfo,
   prevStage,
   stageSkipped,
   startOf,
 } from '../core';
-import type { Frame, LoomModel, LoomState, MotifId, MotifScale, Stage, WeaveId } from '../core';
+import type {
+  Frame,
+  LoomModel,
+  LoomState,
+  Motif,
+  MotifId,
+  MotifScale,
+  Stage,
+  WeaveId,
+} from '../core';
 import { VIEW_IDS } from '../render/camera';
 import type { ViewId } from '../render/camera';
 import { LoomScene, webglAvailable } from '../render/scene';
@@ -28,7 +41,8 @@ import { ClothCard } from './cloth';
 import { h, icon } from './dom';
 import { LabelLayer } from './labels';
 import type { Rect } from './labels';
-import { motifPreview } from './motif';
+import { MotifEditor } from './editor';
+import { motifCopy, motifPreview } from './motif';
 import { formatRoute, motifOf, parseRoute, scaleOf } from './route';
 import type { Route } from './route';
 import { load, save } from './storage';
@@ -36,13 +50,16 @@ import { Tour } from './tour';
 
 type Mode = 'play' | 'pause' | 'step';
 
+/** 花样按钮：内置花样加一个“自己画”。 */
+type MotifButton = MotifId | 'custom';
+
 /** 供端到端测试和性能测量使用的小接口，挂在 window.__luo 上。 */
 export interface LuoDebug {
   /** 暂停并跳到指定状态。 */
   seek(pick: number, stage: Stage, progress: number): void;
   state(): LoomState & {
     weave: WeaveId;
-    motif: MotifId | null;
+    motif: Motif | null;
     scale: MotifScale | null;
     view: ViewId;
     mode: Mode;
@@ -148,7 +165,10 @@ export class App {
   private readonly viewBtns = new Map<ViewId, HTMLButtonElement>();
   private readonly introEl = h('p', { class: 'weave-intro' });
   private readonly motifField = h('div', { class: 'field motif' });
-  private readonly motifBtns = new Map<MotifId, HTMLButtonElement>();
+  private readonly motifBtns = new Map<MotifButton, HTMLButtonElement>();
+  private readonly editor: MotifEditor;
+  /** 最近看过的内置花样：“自己画”第一次打开时拿它当底稿。 */
+  private lastPreset: MotifId = MOTIF_IDS[0];
   private readonly scaleBtns = new Map<MotifScale, HTMLButtonElement>();
   private readonly scaleNote = h('p', { class: 'motif__note motif__scale-note' });
   private readonly motifFig = h('div', { class: 'motif__fig' });
@@ -171,6 +191,11 @@ export class App {
     this.speed =
       storedSpeed >= SPEED_MIN && storedSpeed <= SPEED_MAX ? Math.round(storedSpeed * 10) / 10 : 1;
     this.mode = this.reduced ? 'pause' : 'play';
+    this.editor = new MotifEditor(
+      t,
+      (grid) => this.drawMotif(encodeMotif(grid)),
+      () => this.drawMotif(encodeMotif(motifGrid(this.lastPreset))),
+    );
 
     // —— 画面 ——
     this.labels = new LabelLayer((id, opener) => this.openPart(id, opener));
@@ -343,12 +368,12 @@ export class App {
     );
     this.motifField.append(
       h('h2', { class: 'field__label' }, t.motifLabel),
-      segGroup(
+      segGroup<MotifButton>(
         t.motifLabel,
-        MOTIF_IDS,
-        (id) => t.motifs[id].name,
+        [...MOTIF_IDS, 'custom'],
+        (id) => (id === 'custom' ? t.motifCustom.button : t.motifs[id].name),
         this.motifBtns,
-        (id) => this.navigate({ ...this.route, motif: id }),
+        (id) => this.navigate({ ...this.route, motif: id === 'custom' ? this.customMotif() : id }),
       ),
       h(
         'div',
@@ -362,6 +387,7 @@ export class App {
           (s) => this.navigate({ ...this.route, scale: s }),
         ),
       ),
+      this.editor.el,
       h(
         'div',
         { class: 'motif__body' },
@@ -619,10 +645,25 @@ export class App {
    * 随后到来的 hashchange 发现状态已一致，什么也不做；前进后退仍由 hashchange 生效。
    * 不能等 hashchange 再生效：连按 ] 时，第二次按键会基于还没更新的状态计算。
    */
-  private navigate(route: Route): void {
+  private navigate(route: Route, replace = false): void {
     this.applyRoute(route, true);
     const hash = formatRoute(route);
-    if (window.location.hash !== hash) window.location.hash = hash;
+    if (window.location.hash === hash) return;
+    // 画花样时每一笔都改地址，用 replaceState 免得后退键要按几十下。
+    if (replace) window.history.replaceState(window.history.state, '', hash);
+    else window.location.hash = hash;
+  }
+
+  /** “自己画”打开时的花样：上次画的，没有就拿最近看过的内置花样当底稿。 */
+  private customMotif(): Motif {
+    const saved = load('customMotif');
+    return isCustomMotif(saved) ? saved : encodeMotif(motifGrid(this.lastPreset));
+  }
+
+  /** 画好一笔：记下来，换上新花样，地址栏同步（不产生历史记录）。 */
+  private drawMotif(code: Motif): void {
+    save('customMotif', code);
+    this.navigate({ ...this.route, motif: code }, true);
   }
 
   private applyRoute(route: Route, animate: boolean): void {
@@ -644,7 +685,8 @@ export class App {
     let model = this.models.get(cacheKey);
     if (!model) {
       model = buildLoom(WEAVES[id](motif ?? undefined, scale));
-      this.models.set(cacheKey, model);
+      // 自己画的花样每改一笔就换一个，不缓存。
+      if (!isCustomMotif(motif)) this.models.set(cacheKey, model);
     }
     this.model = model;
     this.frame = createFrame(model);
@@ -695,21 +737,20 @@ export class App {
   }
 
   /** 花样选择：组织能换花样时显示按钮、小图和说明，否则整块隐藏。 */
-  private showMotif(
-    id: WeaveId,
-    motif: MotifId | null,
-    scale: MotifScale,
-    doupCount: number,
-  ): void {
+  private showMotif(id: WeaveId, motif: Motif | null, scale: MotifScale, doupCount: number): void {
     this.motifField.hidden = !motif;
     if (!motif) return;
+    const custom = isCustomMotif(motif);
+    if (!custom) this.lastPreset = motif;
     const options = WEAVE_MOTIFS[id] ?? [];
     for (const [key, b] of this.motifBtns) {
-      b.hidden = !options.includes(key);
-      b.setAttribute('aria-pressed', String(key === motif));
+      b.hidden = key !== 'custom' && !options.includes(key);
+      b.setAttribute('aria-pressed', String(key === 'custom' ? custom : key === motif));
     }
     for (const [key, b] of this.scaleBtns) b.setAttribute('aria-pressed', String(key === scale));
-    const copy = this.t.motifs[motif];
+    this.editor.el.hidden = !custom;
+    if (custom) this.editor.set(decodeMotif(motif) ?? [], this.t.motifs[this.lastPreset].name);
+    const copy = motifCopy(this.t, motif);
     // 小图画整个花样；花样比织机宽时，框出三维画面里看得见的那几根绞经。
     const width = MOTIF_WIDTH * scale;
     const cells = motifCells(motif, Math.max(width, doupCount), scale);
@@ -937,7 +978,9 @@ export class App {
     const { t } = this;
     const motif = motifOf(this.route);
     const name = t.weaves[this.route.weave].name;
-    const motifName = motif ? t.motifWithScale(t.motifs[motif].name, scaleOf(this.route) ?? 1) : '';
+    const motifName = motif
+      ? t.motifWithScale(motifCopy(t, motif).name, scaleOf(this.route) ?? 1)
+      : '';
     this.sceneDesc.textContent = t.viewport.describe(
       motif ? `${name}（${motifName}）` : name,
       this.captionEl.textContent ?? '',

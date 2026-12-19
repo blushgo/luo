@@ -18,6 +18,7 @@ export {
   stateAtTime,
 } from './timeline';
 export {
+  CUSTOM_MAX_ROWS,
   DEFAULT_MOTIF,
   MOTIF_IDS,
   MOTIF_SCALES,
@@ -25,10 +26,13 @@ export {
   WEAVES,
   WEAVE_IDS,
   WEAVE_MOTIFS,
+  decodeMotif,
+  encodeMotif,
   gauze,
   hengluo,
   hualuo,
   inFlower,
+  isCustomMotif,
   jiaohua,
   motifCells,
   motifGrid,
@@ -39,4 +43,4 @@ export {
   zhiluo,
   zhuanghua,
 } from './weaves';
-export type { MotifId, MotifScale, WeaveId } from './weaves';
+export type { CustomMotif, Motif, MotifId, MotifScale, WeaveId } from './weaves';

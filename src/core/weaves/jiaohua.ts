@@ -1,7 +1,7 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
 import { DEFAULT_MOTIF, motifCells } from './motifs';
-import type { MotifId, MotifScale } from './motifs';
+import type { Motif, MotifScale } from './motifs';
 import { netLayout } from './sijing';
 
 /** 经线间距：比四经绞略宽，给筘齿留出位置。 */
@@ -22,7 +22,7 @@ const LEAD = 1;
  */
 export function jiaohua(
   doupCount = 11,
-  motif: MotifId = DEFAULT_MOTIF,
+  motif: Motif = DEFAULT_MOTIF,
   scale: MotifScale = 1,
 ): WeaveDef {
   const grid = motifCells(motif, doupCount, scale);

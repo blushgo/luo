@@ -817,6 +817,83 @@ button {
   vector-effect: non-scaling-stroke;
 }
 
+/* 画花样的格子：和小图同向，横向是织造先后，竖向是一根根绞经。 */
+.editor {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.editor__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.editor__wrap {
+  container-type: inline-size;
+  overflow-x: auto;
+}
+
+.editor__grid {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.editor__row {
+  display: flex;
+  gap: 2px;
+}
+
+.editor__cell {
+  /* 列多时变窄，但不窄于 24px；格子一律 28px 高。 */
+  width: clamp(24px, calc((100cqi - 10px) / var(--cols, 6) - 2px), 44px);
+  height: 28px;
+  border-radius: 3px;
+  background: var(--line);
+  cursor: pointer;
+}
+
+.editor__cell.is-flower {
+  background: var(--doup);
+}
+
+.editor__cell:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+  position: relative;
+}
+
+.editor__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.editor__len .seg {
+  align-items: center;
+}
+
+.editor__length {
+  min-width: 7em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .motif__body > div:last-child {
   flex: 1 1 14em;
   min-width: 0;

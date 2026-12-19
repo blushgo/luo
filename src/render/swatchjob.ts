@@ -1,5 +1,5 @@
 import { MOTIF_WIDTH, WEAVES, buildLoom, buildSwatch } from '../core';
-import type { MotifId, MotifScale, WeaveId } from '../core';
+import type { Motif, MotifScale, WeaveId } from '../core';
 import { rasterizeSwatch } from './swatch2d';
 import type { SwatchStyle } from './swatch2d';
 
@@ -7,7 +7,7 @@ import type { SwatchStyle } from './swatch2d';
 export interface SwatchRequest {
   id: number;
   weave: WeaveId;
-  motif: MotifId | null;
+  motif: Motif | null;
   /** 花样放大倍数（没有花样时为 1）。 */
   scale: MotifScale;
   /** 布样的宽、长（模型单位）。 */

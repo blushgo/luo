@@ -132,6 +132,32 @@ export interface Content {
   motifScaleNote: (scale: ScaleKey, doups: number, picks: number, visible: number) => string;
   /** 带上放大倍数的花样名，用在文字替代里。 */
   motifWithScale: (name: string, scale: ScaleKey) => string;
+  /** 自己画花样：花样按钮里多一个“自己画”，选中后出现一张可以点、可以拖的格子。 */
+  motifCustom: {
+    /** 花样按钮上的字。 */
+    button: string;
+    /** 在句子里的称呼（文字替代、布样说明），会接在“花罗（……）”或“……花样的一个循环”里。 */
+    name: string;
+    desc: string;
+    /** 格子上方的操作说明。 */
+    help: string;
+    /** 格子整体的名字（读屏用）。 */
+    gridLabel: string;
+    /** 一格的名字（读屏用），cycle、doup 从 1 数起。 */
+    cell: (cycle: number, doup: number) => string;
+    clear: string;
+    invert: string;
+    /** 对称着画：沿绞经方向（格子里的上下）对称。 */
+    mirror: string;
+    /** 拿某个内置花样重新开始。 */
+    restart: (name: string) => string;
+    lengthLabel: string;
+    /** 循环长度：rows 格，即 rows × 4 梭。 */
+    length: (rows: number) => string;
+    shorter: string;
+    longer: string;
+    share: string;
+  };
   viewLabel: string;
   views: Record<ViewKey, string>;
   toggles: { labels: string; highlight: string };

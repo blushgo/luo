@@ -1,8 +1,9 @@
 import type { Content } from '../content/types';
-import type { MotifId, MotifScale, WeaveId } from '../core';
+import type { Motif, MotifScale, WeaveId } from '../core';
 import type { SwatchColors } from '../render/swatch2d';
 import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
 import { h } from './dom';
+import { motifCopy } from './motif';
 import { load, save } from './storage';
 
 type Zoom = 'near' | 'far';
@@ -31,7 +32,7 @@ export class ClothCard {
   private zoom: Zoom;
   private colors: SwatchColors;
   private weave: WeaveId | null = null;
-  private motif: MotifId | null = null;
+  private motif: Motif | null = null;
   private scale: MotifScale = 1;
   private weaveName = '';
   private motifName: string | null = null;
@@ -110,12 +111,14 @@ export class ClothCard {
   }
 
   /** 换组织、花样或花样大小。 */
-  show(weave: WeaveId, motif: MotifId | null, scale: MotifScale): void {
+  show(weave: WeaveId, motif: Motif | null, scale: MotifScale): void {
     this.weave = weave;
     this.motif = motif;
     this.scale = motif ? scale : 1;
     this.weaveName = this.t.weaves[weave].name;
-    this.motifName = motif ? this.t.motifWithScale(this.t.motifs[motif].name, this.scale) : null;
+    this.motifName = motif
+      ? this.t.motifWithScale(motifCopy(this.t, motif).name, this.scale)
+      : null;
     this.syncLabel();
     this.request();
   }
