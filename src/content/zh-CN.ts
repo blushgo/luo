@@ -367,9 +367,36 @@ export const zhCN: Content = {
     zoomLabel: '远近',
     zoom: { near: '近看', far: '远看' },
     colorLabel: '颜色',
-    colors: { natural: '本色', coded: '分色', figure: '标出花部' },
-    figure: (weave, motif, far, fabric) =>
-      `${weave}${motif ? `（${motif}）` : ''}织成后的布面示意图，${fabric ? '照接近真布的样子画，' : ''}${far ? '远看，能看到几个循环' : '近看，能看清一根根纱'}。经线竖向，纬线横向，${fabric ? '纱线之间透出蓝灰色的衬底' : '深色处是孔'}。`,
+    colors: { natural: '本色', dyed: '色织', coded: '分色', figure: '标出花部' },
+    dye: {
+      warpLabel: '经线',
+      weftLabel: '纬线',
+      patternLabel: '排法',
+      names: {
+        white: '本白',
+        apricot: '杏黄',
+        red: '朱红',
+        purple: '紫',
+        indigo: '靛蓝',
+        green: '墨绿',
+      },
+      patterns: { plain: '素', warp: '经条', weft: '纬条', check: '格子' },
+      describe: (warp, weft, pattern) =>
+        warp === weft
+          ? `经线、纬线都是${warp}`
+          : `经线${warp}、纬线${weft}${
+              pattern === 'warp'
+                ? '，两色的经线相间成竖条'
+                : pattern === 'weft'
+                  ? '，两色的纬线相间成横条'
+                  : pattern === 'check'
+                    ? '，经线、纬线都两色相间，成格子'
+                    : ''
+            }`,
+      note: '色织：纱先染好颜色再织，所以经线和纬线可以不同色。素：经线一色、纬线一色；经条、纬条、格子：把两种颜色的经线（或纬线）隔几组（几梭）换一次。罗的孔多，经线露得多，布面的颜色偏向经线。金线、彩纬这些附加纬保留原来的颜色。像真布时衬底换成不偏色的灰，免得和纱的颜色混在一起。这里的颜色是随手取的示意色，不对应具体的染料，也不代表历史上的罗这样配色。',
+    },
+    figure: (weave, motif, far, fabric, dye) =>
+      `${weave}${motif ? `（${motif}）` : ''}织成后的布面示意图，${fabric ? '照接近真布的样子画，' : ''}${far ? '远看，能看到几个循环' : '近看，能看清一根根纱'}。经线竖向，纬线横向，${dye ? `色织：${dye}；` : ''}${fabric ? `纱线之间透出${dye ? '灰色' : '蓝灰色'}的衬底` : '深色处是孔'}。`,
     loading: '正在画布样……',
     failed: '布样没画出来。换一种组织试试，或者刷新页面。',
     fabricNote:

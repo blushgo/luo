@@ -58,6 +58,11 @@ export interface SwatchYarn {
   color: WeftColor | null;
   /** 纬纱属于哪种纱：地纬、通梭附加纬、挖梭附加纬；经纱为 null。 */
   stream: 'ground' | 'through' | 'patch' | null;
+  /**
+   * 排在第几：经纱是横向第几个绞组（同一组的绞经、地经编号相同，跨循环接着往下编，可以为负），
+   * 纬纱是第几梭。色织时按它决定这根纱染哪种颜色。
+   */
+  lane: number;
   /** 模型里的半径。 */
   radius: number;
   /** 依次为 x、y、z。 */
@@ -108,9 +113,11 @@ export function buildSwatch(model: LoomModel, width: number, length: number): Sw
   }
   const nRows = rows.length;
   const yarns: SwatchYarn[] = [];
+  const groupOf = groupIndex(model);
+  const nGroups = model.weave.groups.length;
 
   // —— 经纱 ——
-  for (const shift of shifts) {
+  for (const [n, shift] of shifts.entries()) {
     for (const i of tile.ends) {
       const e = model.ends[i];
       if (!e) continue;
@@ -133,6 +140,8 @@ export function buildSwatch(model: LoomModel, width: number, length: number): Sw
         kind: e.kind,
         color: null,
         stream: null,
+        // shifts 的第 0 项是左边多铺的那个循环（第 −1 个）。
+        lane: (n - 1) * nGroups + (groupOf[i] ?? 0),
         radius: e.radius,
         points: Float32Array.from(pts),
       });
@@ -170,6 +179,7 @@ export function buildSwatch(model: LoomModel, width: number, length: number): Sw
           kind: 'weft',
           color: stream.color,
           stream: stream.kind,
+          lane: k,
           radius: DIM.rWeft,
           points: pts,
         });
@@ -197,6 +207,24 @@ function figureOf(
     return next === undefined ? z + gapOf(model, k + 1) / 2 : (z + next) / 2;
   });
   return { left: center + shift - pitch / 2, pitch, rowEnds, cells: motif };
+}
+
+/** 每根经线属于第几个绞组；不属于任何一组的（收边的地经）归到离它最近的那一组。 */
+function groupIndex(model: LoomModel): number[] {
+  const out: number[] = new Array<number>(model.ends.length).fill(-1);
+  model.weave.groups.forEach((g, k) => {
+    for (const i of [g.doup, ...g.grounds]) out[i] = k;
+  });
+  const xs = model.weave.groups.map((g) => model.ends[g.doup]?.x ?? 0);
+  model.ends.forEach((e, i) => {
+    if (out[i] !== -1) return;
+    let best = 0;
+    xs.forEach((x, k) => {
+      if (Math.abs(x - e.x) < Math.abs((xs[best] as number) - e.x)) best = k;
+    });
+    out[i] = best;
+  });
+  return out;
 }
 
 /** 一个循环里经线占的宽度（最左到最右，含绞经的左右位）。 */

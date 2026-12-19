@@ -1,5 +1,7 @@
 import { inFigure } from '../core';
 import type { Swatch, SwatchYarn } from '../core';
+import { dyeOf } from './dyes';
+import type { Dye } from './dyes';
 import { PALETTE } from './palette';
 
 /**
@@ -11,7 +13,7 @@ import { PALETTE } from './palette';
  * 纱越低越暗一些，孔眼里露出衬底。
  */
 
-export type SwatchColors = 'natural' | 'coded' | 'figure';
+export type SwatchColors = 'natural' | 'dyed' | 'coded' | 'figure';
 
 export interface SwatchStyle {
   /** 每个模型单位多少像素。 */
@@ -20,9 +22,12 @@ export interface SwatchStyle {
   thickness: number;
   /**
    * 本色（经纬同为丝色，只有附加纬保留颜色）、标色（与三维画面一致），
-   * 或标出花部（本色之上，把落在花部的纱换一种颜色；组织没有花地之分时与本色相同）。
+   * 或标出花部（本色之上，把落在花部的纱换一种颜色；组织没有花地之分时与本色相同），
+   * 或色织（经线、纬线按 dye 染色，附加纬保留颜色；没给 dye 时与本色相同）。
    */
   colors: SwatchColors;
+  /** 色织的配色；只在 colors 为 'dyed' 时用。 */
+  dye?: Dye;
   /** 衬底颜色（0xRRGGBB）：孔眼里露出来的就是它。 */
   backing: number;
   /** 每个像素在每个方向上取几个样（1 到 3）：纱线细时多取样，边缘才不起锯齿。 */
@@ -72,14 +77,14 @@ export const SILK = 0xebe2c8;
 export const FIGURE = 0xe2875f;
 
 /** 一根纱的本色。 */
-export function yarnColor(y: SwatchYarn, colors: SwatchColors): number {
+export function yarnColor(y: SwatchYarn, colors: SwatchColors, dye?: Dye): number {
   if (colors === 'coded') {
     if (y.kind === 'ground') return PALETTE.ground;
     if (y.kind === 'doup') return PALETTE.doup;
     return PALETTE.wefts[y.color ?? 'plain'];
   }
   if (y.kind === 'weft' && y.stream !== 'ground') return PALETTE.wefts[y.color ?? 'plain'];
-  return SILK;
+  return colors === 'dyed' && dye ? dyeOf(y, dye) : SILK;
 }
 
 /** 纱的截面高与宽之比。 */
@@ -258,7 +263,7 @@ export function rasterizeSwatch(
   });
 
   // 上色，再按取样数合并。
-  const colors = swatch.yarns.map((y) => yarnColor(y, style.colors));
+  const colors = swatch.yarns.map((y) => yarnColor(y, style.colors, style.dye));
   // 不匀：每根纱深浅差一点。
   const tone = swatch.yarns.map((_, yi) => 1 + uneven * 0.16 * (hash(yi * 3 + 2) - 0.5));
   const shade = fab && fab.shadow > 0 ? castShadow(yarnOf, W, Hh, fab, scale) : null;

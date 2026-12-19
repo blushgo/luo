@@ -1,6 +1,8 @@
 import type { Content } from '../content/types';
 import { MOTIF_WIDTH, motifWidth } from '../core';
 import type { Motif, MotifScale, WeaveId } from '../core';
+import { DYE_COLORS, DYE_IDS, DYE_PATTERNS } from '../render/dyes';
+import type { Dye, DyeId, DyePattern } from '../render/dyes';
 import type { FabricLook, SwatchColors } from '../render/swatch2d';
 import type { SwatchRequest, SwatchResponse } from '../render/swatchjob';
 import { h } from './dom';
@@ -26,8 +28,12 @@ const ASPECT = 4 / 3;
 const THICKNESS: Record<Look, number> = { diagram: 2.6, fabric: 1.7 };
 /** 衬底：看结构时是深色，孔眼看起来是暗的；像真布时是蓝灰色，丝色的纱和它的影子都看得出来。 */
 const BACKING: Record<Look, number> = { diagram: 0x2a2622, fabric: 0x56657a };
+/** 像真布又是色织时，衬底换成不偏色的灰：蓝灰色的底会和蓝、绿、紫的纱混在一起。 */
+const BACKING_DYED_FABRIC = 0x6e6b66;
 /** 像真布的画法参数：凭观感调的，不是量出来的。 */
 const FABRIC: FabricLook = { sheen: 0.22, shadow: 0.5, lift: 0.25, uneven: 1 };
+/** 色织刚打开时的配色：经线靛蓝、纬线本白，不排条格。 */
+const DYE: Dye = { warp: 'indigo', weft: 'white', pattern: 'plain' };
 /** 画布像素上限，免得高分屏上一次算太久。 */
 const MAX_PIXELS = 1_100_000;
 
@@ -41,13 +47,18 @@ export class ClothCard {
   private readonly status = h('p', { class: 'cloth__status', role: 'status' });
   private readonly note = h('p', { class: 'cloth__note' });
   private readonly figureNote = h('p', { class: 'cloth__note' });
+  private readonly dyeNote = h('p', { class: 'cloth__note' });
+  private readonly dyePanel = h('div', { class: 'cloth__dye' });
+  private readonly warpBtns = new Map<DyeId, HTMLButtonElement>();
+  private readonly weftBtns = new Map<DyeId, HTMLButtonElement>();
+  private readonly patternBtns = new Map<DyePattern, HTMLButtonElement>();
   private readonly lookBtns = new Map<Look, HTMLButtonElement>();
-  private colorGroup: HTMLElement | null = null;
   private readonly zoomBtns = new Map<Zoom, HTMLButtonElement>();
   private readonly colorBtns = new Map<SwatchColors, HTMLButtonElement>();
   private look: Look;
   private zoom: Zoom;
   private colors: SwatchColors;
+  private dye: Dye;
   private weave: WeaveId | null = null;
   private motif: Motif | null = null;
   private scale: MotifScale = 1;
@@ -67,16 +78,24 @@ export class ClothCard {
   constructor(private readonly t: Content) {
     const c = t.cloth;
     this.figureNote.textContent = c.figureNote;
+    this.dyeNote.textContent = c.dye.note;
     this.look = load('clothLook') === 'fabric' ? 'fabric' : 'diagram';
     this.zoom = load('clothZoom') === 'far' ? 'far' : 'near';
     const stored = load('clothColors');
-    this.colors = stored === 'coded' || stored === 'figure' ? stored : 'natural';
+    this.colors =
+      stored === 'dyed' || stored === 'coded' || stored === 'figure' ? stored : 'natural';
+    this.dye = {
+      warp: oneOf(DYE_IDS, load('clothWarp')) ?? DYE.warp,
+      weft: oneOf(DYE_IDS, load('clothWeft')) ?? DYE.weft,
+      pattern: oneOf(DYE_PATTERNS, load('clothStripes')) ?? DYE.pattern,
+    };
     const group = <T extends string>(
       label: string,
       ids: readonly T[],
       name: (id: T) => string,
       store: Map<T, HTMLButtonElement>,
       pick: (id: T) => void,
+      dot?: (id: T) => number,
     ): HTMLElement =>
       h(
         'div',
@@ -85,6 +104,7 @@ export class ClothCard {
           const b = h(
             'button',
             { class: 'seg__btn', type: 'button', 'aria-pressed': 'false', onClick: () => pick(id) },
+            dot ? swatchDot(dot(id)) : null,
             name(id),
           );
           store.set(id, b);
@@ -117,16 +137,60 @@ export class ClothCard {
             this.zoomBtns,
             (id) => this.setZoom(id),
           ),
-          (this.colorGroup = group(
+          group(
             c.colorLabel,
-            ['natural', 'coded', 'figure'] as const,
+            ['natural', 'dyed', 'coded', 'figure'] as const,
             (id) => c.colors[id],
             this.colorBtns,
             (id) => this.setColors(id),
-          )),
+          ),
         ),
+        this.dyePanel,
         this.note,
+        this.dyeNote,
         this.figureNote,
+      ),
+    );
+    const row = (label: string, seg: HTMLElement): HTMLElement =>
+      h(
+        'div',
+        { class: 'seg-row' },
+        h('span', { class: 'seg-row__label', 'aria-hidden': 'true' }, label),
+        seg,
+      );
+    const dot = (id: DyeId): number => DYE_COLORS[id];
+    this.dyePanel.append(
+      row(
+        c.dye.warpLabel,
+        group(
+          c.dye.warpLabel,
+          DYE_IDS,
+          (id) => c.dye.names[id],
+          this.warpBtns,
+          (id) => this.setDye({ warp: id }),
+          dot,
+        ),
+      ),
+      row(
+        c.dye.weftLabel,
+        group(
+          c.dye.weftLabel,
+          DYE_IDS,
+          (id) => c.dye.names[id],
+          this.weftBtns,
+          (id) => this.setDye({ weft: id }),
+          dot,
+        ),
+      ),
+      row(
+        c.dye.patternLabel,
+        group(
+          c.dye.patternLabel,
+          DYE_PATTERNS,
+          (id) => c.dye.patterns[id],
+          this.patternBtns,
+          (id) => this.setDye({ pattern: id }),
+        ),
       ),
     );
     this.syncButtons();
@@ -174,14 +238,26 @@ export class ClothCard {
     this.colors = colors;
     save('clothColors', colors);
     this.syncButtons();
+    this.syncLabel();
+    this.request();
+  }
+
+  private setDye(change: Partial<Dye>): void {
+    this.dye = { ...this.dye, ...change };
+    save('clothWarp', this.dye.warp);
+    save('clothWeft', this.dye.weft);
+    save('clothStripes', this.dye.pattern);
+    this.syncButtons();
+    this.syncLabel();
     this.request();
   }
 
   /**
-   * 实际用的配色：像真布时只有本色；选了“标出花部”而这种组织没有花样时，也按本色画
-   * （选择仍然记着）。
+   * 实际用的配色：像真布时只有本色和色织（分色、标出花部是看结构用的标注）；
+   * 选了“标出花部”而这种组织没有花样时，也按本色画。选择仍然记着。
    */
   private shownColors(): SwatchColors {
+    if (this.colors === 'natural' || this.colors === 'dyed') return this.colors;
     if (this.look === 'fabric') return 'natural';
     return this.colors === 'figure' && !this.motif ? 'natural' : this.colors;
   }
@@ -190,19 +266,26 @@ export class ClothCard {
     const fabric = this.look === 'fabric';
     for (const [k, b] of this.lookBtns) b.setAttribute('aria-pressed', String(k === this.look));
     for (const [k, b] of this.zoomBtns) b.setAttribute('aria-pressed', String(k === this.zoom));
-    // 分色、标出花部都是看结构用的标注，像真布时收起。
-    if (this.colorGroup) this.colorGroup.hidden = fabric;
     this.note.textContent = fabric ? this.t.cloth.fabricNote : this.t.cloth.note;
     const shown = this.shownColors();
     for (const [k, b] of this.colorBtns) {
       b.setAttribute('aria-pressed', String(k === shown));
-      // “标出花部”只对有花样的组织有意义。
-      if (k === 'figure') b.hidden = !this.motif;
+      // 分色、标出花部都是看结构用的标注，像真布时收起；“标出花部”只对有花样的组织有意义。
+      if (k === 'coded') b.hidden = fabric;
+      if (k === 'figure') b.hidden = fabric || !this.motif;
     }
     this.figureNote.hidden = fabric || !this.motif;
+    const dyed = shown === 'dyed';
+    this.dyePanel.hidden = !dyed;
+    this.dyeNote.hidden = !dyed;
+    for (const [k, b] of this.warpBtns) b.setAttribute('aria-pressed', String(k === this.dye.warp));
+    for (const [k, b] of this.weftBtns) b.setAttribute('aria-pressed', String(k === this.dye.weft));
+    for (const [k, b] of this.patternBtns)
+      b.setAttribute('aria-pressed', String(k === this.dye.pattern));
   }
 
   private syncLabel(): void {
+    const d = this.t.cloth.dye;
     this.canvas.setAttribute(
       'aria-label',
       this.t.cloth.figure(
@@ -210,6 +293,9 @@ export class ClothCard {
         this.motifName,
         this.zoom === 'far',
         this.look === 'fabric',
+        this.shownColors() === 'dyed'
+          ? d.describe(d.names[this.dye.warp], d.names[this.dye.weft], this.dye.pattern)
+          : null,
       ),
     );
   }
@@ -247,9 +333,18 @@ export class ClothCard {
     const span = this.motif ? motifWidth(this.motif, this.scale) / MOTIF_WIDTH : 1;
     const width = FIELD[this.look][this.zoom] * (this.zoom === 'far' ? Math.min(span, 2) : 1);
     const colors = this.shownColors();
-    const key = [this.weave, this.motif, this.scale, this.look, this.zoom, colors, pxW, pxH].join(
-      ':',
-    );
+    const dye = colors === 'dyed' ? this.dye : null;
+    const key = [
+      this.weave,
+      this.motif,
+      this.scale,
+      this.look,
+      this.zoom,
+      colors,
+      ...(dye ? [dye.warp, dye.weft, dye.pattern] : []),
+      pxW,
+      pxH,
+    ].join(':');
     const perUnit = pxW / width;
     // 与画布上的、或正在算的最近一次相同，就不再算。
     if (this.seq === this.done ? key === this.drawn : key === this.keys.get(this.seq)) {
@@ -269,10 +364,11 @@ export class ClothCard {
         scale: perUnit,
         thickness: THICKNESS[this.look],
         colors,
-        backing: BACKING[this.look],
+        backing: dye && this.look === 'fabric' ? BACKING_DYED_FABRIC : BACKING[this.look],
         // 每个模型单位像素少（远看、普通屏）时多取样，纱的边缘才不起锯齿；像真布远看时纱只有两三个像素粗，取 3 样。
         samples: perUnit >= 60 ? 1 : this.look === 'fabric' && perUnit < 24 ? 3 : 2,
         ...(this.look === 'fabric' ? { fabric: FABRIC } : {}),
+        ...(dye ? { dye } : {}),
       },
     };
     this.keys.set(req.id, key);
@@ -344,4 +440,16 @@ export class ClothCard {
     }
     return this.worker;
   }
+}
+
+/** 存下来的字符串是不是这几个值之一。 */
+function oneOf<T extends string>(ids: readonly T[], value: string | null): T | null {
+  return ids.find((id) => id === value) ?? null;
+}
+
+/** 颜色按钮前面的小色块（纯装饰）。 */
+function swatchDot(color: number): HTMLElement {
+  const dot = h('span', { class: 'dye-dot', 'aria-hidden': 'true' });
+  dot.style.backgroundColor = `#${color.toString(16).padStart(6, '0')}`;
+  return dot;
 }

@@ -12,6 +12,7 @@ import {
   motifScales,
 } from '../../src/core';
 import { VIEW_IDS } from '../../src/render/camera';
+import { DYE_IDS, DYE_PATTERNS } from '../../src/render/dyes';
 import { PART_IDS } from '../../src/render/scene';
 import {
   DEFAULT_ROUTE,
@@ -113,16 +114,50 @@ describe('文案', () => {
     expect(c.note).toContain('不是真实罗的尺寸');
     for (const id of WEAVE_IDS) {
       const name = zhCN.weaves[id].name;
-      expect(c.figure(name, null, false, false)).toContain(name);
-      expect(c.figure(name, null, true, false)).not.toBe(c.figure(name, null, false, false));
+      expect(c.figure(name, null, false, false, null)).toContain(name);
+      expect(c.figure(name, null, true, false, null)).not.toBe(
+        c.figure(name, null, false, false, null),
+      );
     }
-    expect(c.figure('花罗', '龟背', true, false)).toContain('龟背');
+    expect(c.figure('花罗', '龟背', true, false, null)).toContain('龟背');
     const all = [
-      c.figure('花罗', '龟背', true, false),
-      c.figure('纱', null, false, false),
-      c.figure('花罗', '龟背', true, true),
+      c.figure('花罗', '龟背', true, false, null),
+      c.figure('纱', null, false, false, null),
+      c.figure('花罗', '龟背', true, true, null),
     ].join('\n');
     for (const word of ['唯一', '最早', '真实效果']) expect(all).not.toContain(word);
+  });
+
+  it('色织：色名、排法和代码里的一一对应；说明写清是示意色；文字替代带上配色', () => {
+    const c = zhCN.cloth;
+    expect(c.colors.dyed).toBe('色织');
+    expect(Object.keys(c.dye.names).sort()).toEqual([...DYE_IDS].sort());
+    expect(Object.keys(c.dye.patterns).sort()).toEqual([...DYE_PATTERNS].sort());
+    const names = DYE_IDS.map((id) => c.dye.names[id]);
+    expect(new Set(names).size).toBe(names.length);
+    for (const n of names) expect(n.trim().length).toBeGreaterThan(0);
+    for (const part of ['示意色', '不对应具体的染料', '附加纬保留原来的颜色'])
+      expect(c.dye.note).toContain(part);
+    for (const word of ['唯一', '最早', '传统配色']) expect(c.dye.note).not.toContain(word);
+    // 配色的描述：经纬不同色时写出两色和排法；同色时不提条格。
+    const texts = DYE_PATTERNS.map((p) => c.dye.describe('靛蓝', '本白', p));
+    expect(new Set(texts).size).toBe(DYE_PATTERNS.length);
+    for (const text of texts) {
+      expect(text).toContain('经线靛蓝');
+      expect(text).toContain('纬线本白');
+    }
+    const same = DYE_PATTERNS.map((p) => c.dye.describe('紫', '紫', p));
+    expect(new Set(same).size).toBe(1);
+    expect(same[0]).toContain('紫');
+    const plain = c.figure('纱', null, false, false, null);
+    const dyed = c.figure('纱', null, false, false, texts[0] as string);
+    expect(plain).not.toContain('色织');
+    expect(dyed).toContain('色织');
+    expect(dyed).toContain(texts[0]);
+    // 像真布时衬底的颜色跟着变。
+    expect(c.figure('纱', null, false, true, null)).toContain('蓝灰色');
+    expect(c.figure('纱', null, false, true, texts[0] as string)).not.toContain('蓝灰色');
+    expect(c.figure('纱', null, false, true, texts[0] as string)).toContain('灰色的衬底');
   });
 
   it('“像真布”也写明是示意：凭观感调的，走法仍是理想几何，不计受力变形；文字替代说明画法不同', () => {
@@ -131,8 +166,8 @@ describe('文案', () => {
     for (const part of ['示意', '凭观感调的', '没有算受力和变形', '都会不一样'])
       expect(c.fabricNote).toContain(part);
     for (const far of [false, true]) {
-      const plain = c.figure('四经绞素罗', null, far, false);
-      const fabric = c.figure('四经绞素罗', null, far, true);
+      const plain = c.figure('四经绞素罗', null, far, false, null);
+      const fabric = c.figure('四经绞素罗', null, far, true, null);
       expect(fabric).not.toBe(plain);
       expect(fabric).toContain('示意图');
       expect(fabric).toContain('接近真布');

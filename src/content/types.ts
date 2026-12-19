@@ -22,6 +22,9 @@ export type WeaveKey =
 export type MotifKey =
   'ling' | 'bei' | 'sheng' | 'gui' | 'hui' | 'sanhua' | 'juancao' | 'yun' | 'lei';
 export type ScaleKey = 1 | 2 | 3;
+/** 色织可选的纱色，和两色的排法。 */
+export type DyeKey = 'white' | 'apricot' | 'red' | 'purple' | 'indigo' | 'green';
+export type DyePatternKey = 'plain' | 'warp' | 'weft' | 'check';
 /** 组织按钮分成几排：素织、绞纹起花、加纬显花。 */
 export type WeaveGroupKey = 'plain' | 'figured' | 'brocade';
 /** 附加纬的两种投法：通梭（织金）、挖梭（妆花）。 */
@@ -179,9 +182,30 @@ export interface Content {
     zoomLabel: string;
     zoom: { near: string; far: string };
     colorLabel: string;
-    colors: { natural: string; coded: string; figure: string };
-    /** 画布的文字替代。motif 为空表示该组织没有花样可换。 */
-    figure: (weave: string, motif: string | null, far: boolean, fabric: boolean) => string;
+    colors: { natural: string; dyed: string; coded: string; figure: string };
+    /** 色织：经线、纬线各选一种颜色，两色还可以相间排成条、格。 */
+    dye: {
+      warpLabel: string;
+      weftLabel: string;
+      patternLabel: string;
+      names: Record<DyeKey, string>;
+      patterns: Record<DyePatternKey, string>;
+      /** 一句话说清配色，用在画布的文字替代里，如“经线靛蓝、纬线本白，两色相间成格子”。 */
+      describe: (warp: string, weft: string, pattern: DyePatternKey) => string;
+      /** 色织的说明，只在选了色织时显示。 */
+      note: string;
+    };
+    /**
+     * 画布的文字替代。motif 为空表示该组织没有花样可换；dye 是色织配色的描述（describe 的结果），
+     * 不是色织时为空。
+     */
+    figure: (
+      weave: string,
+      motif: string | null,
+      far: boolean,
+      fabric: boolean,
+      dye: string | null,
+    ) => string;
     loading: string;
     /** 画不出来时（后台线程和主线程都失败）的提示。 */
     failed: string;

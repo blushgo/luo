@@ -10,6 +10,8 @@ import {
   swatchTile,
 } from '../../src/core';
 import type { LoomModel, Swatch, WeaveId } from '../../src/core';
+import { DYE_BAND, DYE_COLORS, DYE_IDS, DYE_PATTERNS, dyeOf } from '../../src/render/dyes';
+import type { Dye } from '../../src/render/dyes';
 import { PALETTE } from '../../src/render/palette';
 import { FIGURE, SILK, rasterizeSwatch, yarnColor } from '../../src/render/swatch2d';
 import { renderSwatchRequest } from '../../src/render/swatchjob';
@@ -218,6 +220,7 @@ describe('布样：画法', () => {
       kind,
       color: kind === 'weft' ? ('plain' as const) : null,
       stream: kind === 'weft' ? ('ground' as const) : null,
+      lane: 0,
       radius: 0.04,
       points: Float32Array.from(pts),
     });
@@ -464,5 +467,218 @@ describe('布样：像真布的画法', () => {
       samples: 1,
     });
     expect(Array.from(a)).toEqual(Array.from(b));
+  });
+});
+
+describe('布样：纱的编号（色织按它排条格）', () => {
+  const meanX = (p: Float32Array): number => {
+    let sum = 0;
+    for (let i = 0; i < p.length; i += 3) sum += p[i] as number;
+    return sum / (p.length / 3);
+  };
+
+  it.each(WEAVE_IDS)('%s：经纱按绞组从左到右连着编号，跨循环不断不重', (id) => {
+    const m = model(id);
+    const s = buildSwatch(m, 30, 6);
+    const centers = new Map<number, number[]>();
+    for (const y of s.yarns) {
+      if (y.kind === 'weft') continue;
+      expect(Number.isInteger(y.lane)).toBe(true);
+      centers.set(y.lane, [...(centers.get(y.lane) ?? []), meanX(y.points)]);
+    }
+    const lanes = [...centers.keys()].sort((a, b) => a - b);
+    // 编号是一段连续的整数，铺了不止一个循环。
+    expect(lanes).toEqual(lanes.map((_, i) => (lanes[0] as number) + i));
+    expect(lanes.length).toBeGreaterThan(m.weave.groups.length);
+    // 每组的中心从左到右递增。
+    const mid = lanes.map((l) => {
+      const xs = centers.get(l) ?? [];
+      return xs.reduce((a, b) => a + b, 0) / xs.length;
+    });
+    for (let i = 1; i < mid.length; i++) expect(mid[i]).toBeGreaterThan(mid[i - 1] as number);
+    // 中间的组都是完整的：一根（或两根）绞经带着它的地经。
+    const full = centers.get(lanes[Math.floor(lanes.length / 2)] as number) ?? [];
+    expect(full.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each(WEAVE_IDS)('%s：纬纱按梭编号，越往下越大', (id) => {
+    const s = buildSwatch(model(id), 8, 8);
+    const wefts = s.yarns.filter((y) => y.kind === 'weft');
+    const zOf = new Map<number, number>();
+    for (const y of wefts) {
+      const z = y.points[2] as number;
+      // 同一梭的纱（挖梭的几段）在同一个 z。
+      if (zOf.has(y.lane)) expect(zOf.get(y.lane)).toBeCloseTo(z, 6);
+      zOf.set(y.lane, z);
+    }
+    const lanes = [...zOf.keys()].sort((a, b) => a - b);
+    expect(lanes[0]).toBe(0);
+    expect(lanes).toEqual(lanes.map((_, i) => i));
+    for (let i = 1; i < lanes.length; i++)
+      expect(zOf.get(i) as number).toBeGreaterThan(zOf.get(i - 1) as number);
+  });
+});
+
+describe('布样：色织', () => {
+  const dye = (warp: Dye['warp'], weft: Dye['weft'], pattern: Dye['pattern'] = 'plain'): Dye => ({
+    warp,
+    weft,
+    pattern,
+  });
+  const warpYarn = (lane: number) => ({ kind: 'doup' as const, lane });
+  const weftYarn = (lane: number) => ({ kind: 'weft' as const, lane });
+  const BLUE = DYE_COLORS.indigo;
+  const WHITE = DYE_COLORS.white;
+
+  it('色表：本白就是没染的丝色，各色互不相同', () => {
+    expect(DYE_COLORS.white).toBe(SILK);
+    expect(new Set(DYE_IDS.map((id) => DYE_COLORS[id])).size).toBe(DYE_IDS.length);
+    expect(DYE_PATTERNS).toEqual(['plain', 'warp', 'weft', 'check']);
+  });
+
+  it('素：经线一色、纬线一色，和排在第几无关', () => {
+    for (const lane of [-13, -1, 0, 5, 6, 40]) {
+      expect(dyeOf(warpYarn(lane), dye('indigo', 'white'))).toBe(BLUE);
+      expect(dyeOf({ kind: 'ground', lane }, dye('indigo', 'white'))).toBe(BLUE);
+      expect(dyeOf(weftYarn(lane), dye('indigo', 'white'))).toBe(WHITE);
+    }
+  });
+
+  it('经条：经线每隔几组换成纬线的颜色，纬线不变；负的编号也接得上', () => {
+    const d = dye('indigo', 'white', 'warp');
+    for (let lane = -3 * DYE_BAND; lane < 4 * DYE_BAND; lane++) {
+      const band = Math.floor(lane / DYE_BAND);
+      const odd = ((band % 2) + 2) % 2 === 1;
+      expect(dyeOf(warpYarn(lane), d), `经 ${lane}`).toBe(odd ? WHITE : BLUE);
+      expect(dyeOf(weftYarn(lane), d), `纬 ${lane}`).toBe(WHITE);
+    }
+  });
+
+  it('纬条：纬线每隔几梭换成经线的颜色，经线不变', () => {
+    const d = dye('indigo', 'white', 'weft');
+    for (let lane = 0; lane < 4 * DYE_BAND; lane++) {
+      const odd = Math.floor(lane / DYE_BAND) % 2 === 1;
+      expect(dyeOf(weftYarn(lane), d)).toBe(odd ? BLUE : WHITE);
+      expect(dyeOf(warpYarn(lane), d)).toBe(BLUE);
+    }
+  });
+
+  it('格子：经线、纬线都相间', () => {
+    const d = dye('red', 'green', 'check');
+    expect(dyeOf(warpYarn(0), d)).toBe(DYE_COLORS.red);
+    expect(dyeOf(warpYarn(DYE_BAND), d)).toBe(DYE_COLORS.green);
+    expect(dyeOf(weftYarn(0), d)).toBe(DYE_COLORS.green);
+    expect(dyeOf(weftYarn(DYE_BAND), d)).toBe(DYE_COLORS.red);
+  });
+
+  it('经纬同色时，排成条格也还是一色', () => {
+    for (const pattern of DYE_PATTERNS)
+      for (const lane of [0, DYE_BAND, 2 * DYE_BAND]) {
+        expect(dyeOf(warpYarn(lane), dye('purple', 'purple', pattern))).toBe(DYE_COLORS.purple);
+        expect(dyeOf(weftYarn(lane), dye('purple', 'purple', pattern))).toBe(DYE_COLORS.purple);
+      }
+  });
+
+  it.each(['zhijin', 'zhuanghua'] as const)('%s：附加纬不染，保留金线、彩纬的颜色', (id) => {
+    const s = buildSwatch(model(id), 8, 6);
+    const d = dye('indigo', 'red', 'check');
+    let extra = 0;
+    for (const y of s.yarns) {
+      const c = yarnColor(y, 'dyed', d);
+      if (y.kind === 'weft' && y.stream !== 'ground') {
+        extra++;
+        expect(c).toBe(PALETTE.wefts[y.color ?? 'plain']);
+      } else {
+        expect([DYE_COLORS.indigo, DYE_COLORS.red]).toContain(c);
+      }
+    }
+    expect(extra).toBeGreaterThan(0);
+  });
+
+  it('没给配色时，色织按本色画', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    for (const y of s.yarns) expect(yarnColor(y, 'dyed')).toBe(yarnColor(y, 'natural'));
+  });
+
+  const style = { scale: 20, thickness: 2.6, backing: 0x2a2622 };
+  const [w, h] = [160, 120];
+
+  it.each(['gauze', 'sijing', 'zhijin'] as const)(
+    '%s：经纬都用本白，和本色画出来一模一样',
+    (id) => {
+      const s = buildSwatch(model(id), 8, 6);
+      const natural = rasterizeSwatch(s, w, h, { ...style, colors: 'natural' });
+      for (const pattern of DYE_PATTERNS) {
+        const dyed = rasterizeSwatch(s, w, h, {
+          ...style,
+          colors: 'dyed',
+          dye: dye('white', 'white', pattern),
+        });
+        expect(Array.from(dyed)).toEqual(Array.from(natural));
+      }
+    },
+  );
+
+  it.each(WEAVE_IDS)('%s：染色只改颜色，纱和孔的位置不变；靛蓝的经线画出蓝色', (id) => {
+    const s = buildSwatch(model(id), 8, 6);
+    const natural = rasterizeSwatch(s, w, h, { ...style, colors: 'natural' });
+    const dyed = rasterizeSwatch(s, w, h, {
+      ...style,
+      colors: 'dyed',
+      dye: dye('indigo', 'white'),
+    });
+    const hole = (d: Uint8ClampedArray, o: number): boolean =>
+      d[o] === 0x2a && d[o + 1] === 0x26 && d[o + 2] === 0x22;
+    const blue = (d: Uint8ClampedArray, o: number): boolean =>
+      (d[o + 2] as number) > (d[o] as number) + 30;
+    // 本色时只有妆花罗的彩纬可能带蓝；染过以后蓝的像素多出一大块。
+    let was = 0;
+    let now = 0;
+    for (let o = 0; o < dyed.length; o += 4) {
+      expect(hole(dyed, o)).toBe(hole(natural, o));
+      if (blue(natural, o)) was++;
+      if (blue(dyed, o)) now++;
+    }
+    if (id !== 'zhuanghua') expect(was).toBe(0);
+    expect((now - was) / (w * h)).toBeGreaterThan(0.1);
+  });
+
+  it('经条：远看时一条蓝、一条白，横着数过去两色交替', () => {
+    const s = buildSwatch(model('gauze'), 30, 6);
+    const d = dye('indigo', 'white', 'warp');
+    // 每个绞组取经线的颜色，按组的编号排开：每 DYE_BAND 组换一次。
+    const byLane = new Map<number, number>();
+    for (const y of s.yarns) if (y.kind !== 'weft') byLane.set(y.lane, yarnColor(y, 'dyed', d));
+    const lanes = [...byLane.keys()].sort((a, b) => a - b);
+    let changes = 0;
+    for (let i = 1; i < lanes.length; i++) {
+      const [a, b] = [lanes[i - 1] as number, lanes[i] as number];
+      if (byLane.get(a) !== byLane.get(b)) {
+        changes++;
+        expect(((b % DYE_BAND) + DYE_BAND) % DYE_BAND).toBe(0);
+      }
+    }
+    expect(changes).toBeGreaterThanOrEqual(2);
+    // 同一组里的绞经、地经同色。
+    for (const y of s.yarns)
+      if (y.kind !== 'weft') expect(yarnColor(y, 'dyed', d)).toBe(byLane.get(y.lane));
+  });
+
+  it('像真布的画法下色织也是定死的：同样的输入得到同样的图，而且确实染上了颜色', () => {
+    const s = buildSwatch(model('sijing'), 8, 6);
+    const st = {
+      scale: 24,
+      thickness: 1.7,
+      colors: 'dyed' as const,
+      backing: 0x6e6b66,
+      fabric: { sheen: 0.22, shadow: 0.5, lift: 0.25, uneven: 1 },
+      dye: dye('red', 'white', 'check'),
+    };
+    const a = rasterizeSwatch(s, 192, 144, st);
+    const b = rasterizeSwatch(s, 192, 144, st);
+    expect(Array.from(a)).toEqual(Array.from(b));
+    let red = 0;
+    for (let o = 0; o < a.length; o += 4) if ((a[o] as number) > (a[o + 2] as number) + 60) red++;
+    expect(red / (192 * 144)).toBeGreaterThan(0.1);
   });
 });

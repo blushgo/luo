@@ -43,6 +43,21 @@ test('axe：自己画花样的格子和按钮也没有严重问题', async ({ pa
   );
 });
 
+test('axe：色织的配色按钮也没有严重问题（浅色、深色）', async ({ page }) => {
+  await prime(page, { tour: '1', clothColors: 'dyed', clothStripes: 'check' });
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+    await open(page, '#si-top');
+    await expect(page.getByRole('group', { name: '经线' })).toBeVisible();
+    const results = await new AxeBuilder({ page }).withTags(TAGS).include('#cloth').analyze();
+    const bad = results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    expect(
+      bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
+      scheme,
+    ).toEqual([]);
+  }
+});
+
 test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布有文字替代', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await prime(page);
@@ -64,7 +79,8 @@ test('语义：阶段说明是 aria-live，分段按钮有 aria-pressed，画布
 
 test('触摸目标不小于 40px', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await prime(page);
+  // 打开色织，让配色按钮也在检查之列。
+  await prime(page, { tour: '1', clothColors: 'dyed' });
   // 打开“自己画”，让花样按钮和画花样的工具按钮也在检查之列。
   await open(page, '#hua.x0f83062023060f8000-top');
   const small = await page.evaluate(() => {
@@ -89,4 +105,5 @@ test('触摸目标不小于 40px', async ({ page }) => {
     return out;
   });
   expect(small).toEqual([]);
+  await expect(page.getByRole('group', { name: '纬线' }).getByRole('button')).toHaveCount(6);
 });

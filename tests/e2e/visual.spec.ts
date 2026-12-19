@@ -5,7 +5,7 @@ import type { Stage } from './helpers';
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 8 种花样的俯视布面，
  * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），放大花样的三张、自己画的三张、
- * 宽花样（卷草、祥云、雷纹）的五张、像真布的四张；桌面与手机各一套基线（共 222 张）。
+ * 宽花样（卷草、祥云、雷纹）的五张、像真布的四张、色织的六张；桌面与手机各一套基线（共 234 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -176,6 +176,32 @@ for (const [slug, zoom, file] of [
 ] as const) {
   test(`像真布 · 织成的布 · ${file}`, async ({ page }) => {
     await prime(page, { tour: '1', clothLook: 'fabric', clothZoom: zoom });
+    await open(page, `#${slug}-top`);
+    await page.evaluate(() => document.fonts.ready);
+    await clothReady(page);
+    await expect(page.locator('#cloth')).toHaveScreenshot(file);
+  });
+}
+
+/** 色织：看结构的素色和格子、像真布的素色（经纬异色）和经条、织金罗（金线不染）各一张。 */
+for (const [slug, look, zoom, warp, weft, stripes, file] of [
+  ['sha', 'diagram', 'near', 'indigo', 'white', 'plain', 'dyed-gauze.png'],
+  ['sha', 'diagram', 'far', 'indigo', 'white', 'check', 'dyed-gauze-check-far.png'],
+  ['si', 'fabric', 'near', 'indigo', 'white', 'plain', 'dyed-fabric-sijing.png'],
+  ['zhi', 'fabric', 'far', 'red', 'apricot', 'warp', 'dyed-fabric-zhiluo-warp-far.png'],
+  ['jin', 'fabric', 'near', 'purple', 'purple', 'plain', 'dyed-fabric-zhijin.png'],
+  ['hua.juancao', 'fabric', 'far', 'green', 'apricot', 'plain', 'dyed-fabric-hualuo-far.png'],
+] as const) {
+  test(`色织 · 织成的布 · ${file}`, async ({ page }) => {
+    await prime(page, {
+      tour: '1',
+      clothLook: look,
+      clothZoom: zoom,
+      clothColors: 'dyed',
+      clothWarp: warp,
+      clothWeft: weft,
+      clothStripes: stripes,
+    });
     await open(page, `#${slug}-top`);
     await page.evaluate(() => document.fonts.ready);
     await clothReady(page);

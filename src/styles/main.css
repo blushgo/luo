@@ -971,6 +971,26 @@ button {
   gap: 8px 16px;
 }
 
+/* 色织的配色：经线、纬线、排法各一排。 */
+.seg__btn:has(.dye-dot) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 8px;
+}
+
+.dye-dot {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+}
+
+.seg__btn[aria-pressed='true'] .dye-dot {
+  border-color: var(--panel);
+}
+
 .cloth__note {
   color: var(--muted);
   font-size: 13px;

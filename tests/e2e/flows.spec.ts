@@ -781,7 +781,7 @@ test.describe('织成的布', () => {
     await expect(figure).toHaveAttribute('aria-pressed', 'true');
   });
 
-  test('像真布：换画法后重画，衬底换成蓝灰色，颜色选项收起、说明换掉；选择记住，换回来原样', async ({
+  test('像真布：换画法后重画，衬底换成蓝灰色，分色和标出花部收起、说明换掉；选择记住，换回来原样', async ({
     page,
   }) => {
     await prime(page, { tour: '1', clothColors: 'figure' });
@@ -791,10 +791,13 @@ test.describe('织成的布', () => {
     const diagram = card.getByRole('button', { name: '看结构', exact: true });
     const fabric = card.getByRole('button', { name: '像真布', exact: true });
     const colors = card.getByRole('group', { name: '颜色' });
+    const coded = colors.getByRole('button', { name: '分色', exact: true });
+    const marked = colors.getByRole('button', { name: '标出花部', exact: true });
     await clothReady(page);
     await expect(diagram).toHaveAttribute('aria-pressed', 'true');
     await expect(fabric).toHaveAttribute('aria-pressed', 'false');
-    await expect(colors).toBeVisible();
+    await expect(coded).toBeVisible();
+    await expect(marked).toBeVisible();
     await expect(card.locator('.cloth__note').first()).toContainText('不是真实罗的尺寸');
     const before = await clothPixels(page);
     expect(await clothMarked(page)).toBeGreaterThan(0.05);
@@ -804,8 +807,14 @@ test.describe('织成的布', () => {
     await expect(diagram).toHaveAttribute('aria-pressed', 'false');
     await clothReady(page);
     await expect(canvas).toHaveAttribute('aria-label', /照接近真布的样子画，近看/);
-    // 分色、标出花部是看结构用的：收起，画出来的是本色。
-    await expect(colors).toBeHidden();
+    // 分色、标出花部是看结构用的：收起，只留本色和色织；画出来的是本色。
+    await expect(coded).toBeHidden();
+    await expect(marked).toBeHidden();
+    await expect(colors.getByRole('button')).toHaveText(['本色', '色织']);
+    await expect(colors.getByRole('button', { name: '本色', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await expect(card.getByText('标出花部：在本色上')).toBeHidden();
     await expect(card.locator('.cloth__note').first()).toContainText('没有算受力和变形');
     expect(await clothMarked(page)).toBeLessThan(0.005);
@@ -832,16 +841,165 @@ test.describe('织成的布', () => {
     await page.waitForFunction(() => window.__luo !== undefined);
     await clothReady(page);
     await expect(fabric).toHaveAttribute('aria-pressed', 'true');
-    await expect(colors).toBeHidden();
+    await expect(marked).toBeHidden();
     await diagram.click();
     await clothReady(page);
-    await expect(colors).toBeVisible();
-    await expect(card.getByRole('button', { name: '标出花部', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(coded).toBeVisible();
+    await expect(marked).toHaveAttribute('aria-pressed', 'true');
     expect(await bluish()).toBeLessThan(0.005);
     expect(await clothMarked(page)).toBeGreaterThan(0.05);
+  });
+
+  test('色织：选经线、纬线的颜色和排法，布跟着重画、文字替代跟着变；像真布也能用；选择记住', async ({
+    page,
+  }) => {
+    await prime(page, { tour: '1' });
+    await open(page, '#si-top');
+    const card = page.locator('#cloth');
+    const canvas = card.getByRole('img');
+    const colors = card.getByRole('group', { name: '颜色' });
+    const dyed = colors.getByRole('button', { name: '色织', exact: true });
+    const warp = card.getByRole('group', { name: '经线' });
+    const weft = card.getByRole('group', { name: '纬线' });
+    const pattern = card.getByRole('group', { name: '排法' });
+    const pressed = (group: typeof warp) => group.locator('[aria-pressed="true"]');
+    /** 画布上偏蓝、偏红的像素各占多少。 */
+    const tint = () =>
+      canvas.evaluate((c: HTMLCanvasElement) => {
+        const d = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data ?? [];
+        let blue = 0;
+        let red = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if ((d[i + 2] as number) - (d[i] as number) > 30) blue++;
+          if ((d[i] as number) - (d[i + 2] as number) > 80) red++;
+        }
+        const n = d.length / 4;
+        return { blue: blue / n, red: red / n };
+      });
+    await clothReady(page);
+    // 本色时没有配色的那几排，也没有色织的说明。
+    await expect(warp).toBeHidden();
+    await expect(weft).toBeHidden();
+    await expect(pattern).toBeHidden();
+    await expect(card.getByText('色织：纱先染好颜色再织')).toBeHidden();
+    await expect(canvas).not.toHaveAttribute('aria-label', /色织/);
+    const natural = await clothPixels(page);
+    expect((await tint()).blue).toBeLessThan(0.005);
+
+    // 选色织：默认经线靛蓝、纬线本白、不排条格。
+    await dyed.click();
+    await expect(dyed).toHaveAttribute('aria-pressed', 'true');
+    await expect(warp).toBeVisible();
+    await expect(warp.getByRole('button')).toHaveText([
+      '本白',
+      '杏黄',
+      '朱红',
+      '紫',
+      '靛蓝',
+      '墨绿',
+    ]);
+    await expect(pattern.getByRole('button')).toHaveText(['素', '经条', '纬条', '格子']);
+    await expect(pressed(warp)).toHaveText('靛蓝');
+    await expect(pressed(weft)).toHaveText('本白');
+    await expect(pressed(pattern)).toHaveText('素');
+    await expect(card.getByText('色织：纱先染好颜色再织')).toBeVisible();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /色织：经线靛蓝、纬线本白；深色处是孔/);
+    const indigo = await clothPixels(page);
+    // 只是换了颜色：纱和孔的位置不变。
+    expect(indigo.yarn).toBe(natural.yarn);
+    expect(indigo.sum).not.toBe(natural.sum);
+    expect((await tint()).blue).toBeGreaterThan(0.2);
+
+    // 换经线的颜色。
+    await warp.getByRole('button', { name: '朱红', exact: true }).click();
+    await expect(pressed(warp)).toHaveText('朱红');
+    await expect(pressed(weft)).toHaveText('本白');
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute('aria-label', /经线朱红、纬线本白/);
+    const red = await tint();
+    expect(red.blue).toBeLessThan(0.005);
+    expect(red.red).toBeGreaterThan(0.2);
+
+    // 换纬线的颜色，再排成格子：两色都在。
+    await weft.getByRole('button', { name: '靛蓝', exact: true }).click();
+    await pattern.getByRole('button', { name: '格子', exact: true }).click();
+    await expect(pressed(pattern)).toHaveText('格子');
+    await card.getByRole('button', { name: '远看', exact: true }).click();
+    await clothReady(page);
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /经线朱红、纬线靛蓝，经线、纬线都两色相间，成格子/,
+    );
+    const check = await tint();
+    expect(check.blue).toBeGreaterThan(0.1);
+    expect(check.red).toBeGreaterThan(0.1);
+
+    // 像真布也能色织：配色的几排还在，分色收起，衬底是灰的。
+    await card.getByRole('button', { name: '像真布', exact: true }).click();
+    await clothReady(page);
+    await expect(dyed).toHaveAttribute('aria-pressed', 'true');
+    await expect(warp).toBeVisible();
+    await expect(colors.getByRole('button', { name: '分色', exact: true })).toBeHidden();
+    await expect(canvas).toHaveAttribute(
+      'aria-label',
+      /照接近真布的样子画，远看.*色织：经线朱红、纬线靛蓝.*灰色的衬底/,
+    );
+    await expect(canvas).not.toHaveAttribute('aria-label', /蓝灰色/);
+    const fabric = await tint();
+    expect(fabric.blue).toBeGreaterThan(0.05);
+    expect(fabric.red).toBeGreaterThan(0.05);
+
+    // 刷新后都还在。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(dyed).toHaveAttribute('aria-pressed', 'true');
+    await expect(pressed(warp)).toHaveText('朱红');
+    await expect(pressed(weft)).toHaveText('靛蓝');
+    await expect(pressed(pattern)).toHaveText('格子');
+    expect(
+      await page.evaluate(() =>
+        ['clothColors', 'clothWarp', 'clothWeft', 'clothStripes'].map((k) =>
+          window.localStorage.getItem(`luo.${k}`),
+        ),
+      ),
+    ).toEqual(['dyed', 'red', 'indigo', 'check']);
+
+    // 换回本色：配色的几排收起，选过的颜色还记着。
+    await colors.getByRole('button', { name: '本色', exact: true }).click();
+    await expect(warp).toBeHidden();
+    await clothReady(page);
+    await expect(canvas).not.toHaveAttribute('aria-label', /色织/);
+    await dyed.click();
+    await expect(pressed(warp)).toHaveText('朱红');
+  });
+
+  test('色织：存下的值不认识时退回默认配色；织金罗的金线不染', async ({ page }) => {
+    await prime(page, {
+      tour: '1',
+      clothColors: 'dyed',
+      clothWarp: 'nope',
+      clothWeft: '',
+      clothStripes: 'zigzag',
+    });
+    await open(page, '#jin-top');
+    const card = page.locator('#cloth');
+    await clothReady(page);
+    const pressed = (name: string) =>
+      card.getByRole('group', { name }).locator('[aria-pressed="true"]');
+    await expect(pressed('经线')).toHaveText('靛蓝');
+    await expect(pressed('纬线')).toHaveText('本白');
+    await expect(pressed('排法')).toHaveText('素');
+    // 金线还是金色：又红又绿而不蓝的亮像素。
+    const gold = await card.getByRole('img').evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data ?? [];
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4)
+        if ((d[i] as number) > 180 && (d[i + 1] as number) > 140 && (d[i + 2] as number) < 110) n++;
+      return n / (d.length / 4);
+    });
+    expect(gold).toBeGreaterThan(0.03);
   });
 
   test('后台线程的脚本加载不了时改在主线程画，不会一直停在“正在画”', async ({ page }) => {
