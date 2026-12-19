@@ -50,11 +50,11 @@ describe('文案', () => {
       expect(m.desc.trim().length, id).toBeGreaterThan(0);
       expect(m.desc, id).not.toMatch(/\d{3,4}|出土|墓|朝|代表/);
     }
-    expect(zhCN.motifNote).toContain('示意');
     expect(zhCN.motifPreview('杯纹')).toContain('杯纹');
     // 能换花样的组织，其简介不应写死某一种花样。
     for (const id of Object.keys(WEAVE_MOTIFS) as (keyof typeof WEAVE_MOTIFS)[]) {
       expect(zhCN.weaves[id].watch).toContain('花样');
+      expect(zhCN.motifNote[id], id).toContain('示意');
     }
   });
 
@@ -145,7 +145,9 @@ describe('地址栏状态', () => {
         }
       }
     }
-    expect(seen.size).toBe(MOTIF_IDS.length * VIEW_IDS.length);
+    const combos = Object.values(WEAVE_MOTIFS).reduce((sum, ids) => sum + ids.length, 0);
+    expect(combos).toBe(3 * MOTIF_IDS.length);
+    expect(seen.size).toBe(combos * VIEW_IDS.length);
     expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'bei' })).toBe('#hua.bei-top');
     expect(formatRoute({ weave: 'hualuo', view: 'top', motif: 'ling' })).toBe('#hua-top');
   });
@@ -155,6 +157,7 @@ describe('地址栏状态', () => {
     expect(parseRoute('#hua.nope-fell')).toEqual({ weave: 'hualuo', view: 'fell' });
     expect(parseRoute('#hua.ling-fell')).toEqual({ weave: 'hualuo', view: 'fell' });
     expect(parseRoute('#sha.bei-top')).toEqual({ weave: 'gauze', view: 'top' });
+    expect(parseRoute('#jiao.gui-top')).toEqual({ weave: 'jiaohua', view: 'top', motif: 'gui' });
     expect(motifOf({ weave: 'gauze', view: 'top', motif: 'bei' })).toBeNull();
     expect(motifOf({ weave: 'hualuo', view: 'top' })).toBe('ling');
     expect(formatRoute({ weave: 'gauze', view: 'top', motif: 'bei' })).toBe('#sha-top');

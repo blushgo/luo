@@ -53,8 +53,8 @@ export const WEAVES: Record<WeaveId, (motif?: MotifId) => WeaveDef> = {
   sanjing: () => sanjing(),
   sijing: () => sijing(),
   hualuo: (motif) => hualuo(11, motif),
-  pinghua: () => pinghua(),
-  jiaohua: () => jiaohua(),
+  pinghua: (motif) => pinghua(11, motif),
+  jiaohua: (motif) => jiaohua(11, motif),
   zhijin: () => zhijin(),
   zhuanghua: () => zhuanghua(),
 };
@@ -62,4 +62,6 @@ export const WEAVES: Record<WeaveId, (motif?: MotifId) => WeaveDef> = {
 /** 可以换花样的组织，以及它们可选的花样（第一个是默认）。 */
 export const WEAVE_MOTIFS: Partial<Record<WeaveId, readonly MotifId[]>> = {
   hualuo: MOTIF_IDS,
+  pinghua: MOTIF_IDS,
+  jiaohua: MOTIF_IDS,
 };

@@ -3,8 +3,8 @@ import { VIEWS, WEAVES, expectLabelsApart, open, prime, seek } from './helpers';
 import type { Stage } from './helpers';
 
 /**
- * 视觉回归：11 种组织 × 5 个视角，再加花罗另外 5 种花样的俯视布面；
- * 桌面与手机各一套基线（共 120 张）。
+ * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面；
+ * 桌面与手机各一套基线（共 140 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -22,7 +22,7 @@ const PICK: Record<string, number> = {
   sijing: 2,
   hualuo: 50,
   pinghua: 34,
-  jiaohua: 27,
+  jiaohua: 33,
   zhijin: 53,
   zhuanghua: 57,
 };
@@ -57,7 +57,14 @@ for (const weave of WEAVES) {
   }
 }
 
-/** 花罗的其余花样：只看俯视布面，同时检查花样小图。 */
+/** 能换花样的组织和它们的地址栏短名。 */
+const MOTIF_WEAVES = [
+  { id: 'hualuo', slug: 'hua', name: '花罗' },
+  { id: 'pinghua', slug: 'ping', name: '罗地平纹花' },
+  { id: 'jiaohua', slug: 'jiao', name: '平纹地绞花' },
+] as const;
+
+/** 其余花样：只看俯视布面，同时检查花样小图。 */
 const MOTIFS = [
   { id: 'bei', name: '杯纹' },
   { id: 'sheng', name: '方胜' },
@@ -66,16 +73,18 @@ const MOTIFS = [
   { id: 'sanhua', name: '散花' },
 ] as const;
 
-for (const motif of MOTIFS) {
-  test(`花罗 · ${motif.name} · 俯视布面`, async ({ page }) => {
-    await prime(page);
-    await open(page, `#hua.${motif.id}-top`);
-    await seek(page, PICK.hualuo ?? 0, 'beat', 0.6);
-    await page.evaluate(() => document.fonts.ready);
-    await expectLabelsApart(page);
-    await expect(
-      page.getByRole('img', { name: `${motif.name}花样的一个循环，深色格是花部` }),
-    ).toBeVisible();
-    await expect(page.locator('#viewport')).toHaveScreenshot(`hualuo-${motif.id}-top.png`);
-  });
+for (const weave of MOTIF_WEAVES) {
+  for (const motif of MOTIFS) {
+    test(`${weave.name} · ${motif.name} · 俯视布面`, async ({ page }) => {
+      await prime(page);
+      await open(page, `#${weave.slug}.${motif.id}-top`);
+      await seek(page, PICK[weave.id] ?? 0, 'beat', 0.6);
+      await page.evaluate(() => document.fonts.ready);
+      await expectLabelsApart(page);
+      await expect(
+        page.getByRole('img', { name: `${motif.name}花样的一个循环，深色格是花部` }),
+      ).toBeVisible();
+      await expect(page.locator('#viewport')).toHaveScreenshot(`${weave.id}-${motif.id}-top.png`);
+    });
+  }
 }

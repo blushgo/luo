@@ -74,7 +74,9 @@ test.describe('基本流程', () => {
     await expect(legend.getByRole('button', { name: '彩纬' })).toBeHidden();
   });
 
-  test('花样：只在花罗下出现，切换写进地址栏，换视角时保留，前进后退可用', async ({ page }) => {
+  test('花样：只在绞纹起花的三种组织下出现，切换写进地址栏，换视角时保留，前进后退可用', async ({
+    page,
+  }) => {
     await open(page, '#si-all');
     const field = page.getByRole('group', { name: '花样' });
     await expect(field).toBeHidden();
@@ -113,6 +115,20 @@ test.describe('基本流程', () => {
       'true',
     );
     expect((await state(page)).motif).toBe('ling');
+
+    // 另两种绞纹起花也能换花样，说明随组织改变；换组织时花样回到默认。
+    await page.getByRole('button', { name: '平纹地绞花' }).click();
+    await expect(page).toHaveURL(/#jiao-all$/);
+    await expect(field.getByRole('button', { name: '菱纹' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.locator('.motif__note')).toContainText('地部（平纹）');
+    await field.getByRole('button', { name: '龟背' }).click();
+    await expect(page).toHaveURL(/#jiao\.gui-all$/);
+    await page.getByRole('button', { name: '罗地平纹花' }).click();
+    await expect(page).toHaveURL(/#ping-all$/);
+    await expect(page.locator('.motif__note')).toContainText('花部（平纹）');
 
     // 直接打开带花样的链接；换到别的组织时花样一栏消失。
     await open(page, '#hua.sanhua-fell');

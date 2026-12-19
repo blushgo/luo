@@ -142,6 +142,7 @@ export class App {
   private readonly motifBtns = new Map<MotifId, HTMLButtonElement>();
   private readonly motifFig = h('div', { class: 'motif__fig' });
   private readonly motifDesc = h('p', { class: 'motif__desc' });
+  private readonly motifNote = h('p', { class: 'motif__note' });
   private readonly watchEl = h('p');
   private readonly mechEl = h('p');
   private readonly labelsBtn: HTMLButtonElement;
@@ -341,7 +342,7 @@ export class App {
         'div',
         { class: 'motif__body' },
         this.motifFig,
-        h('div', null, this.motifDesc, h('p', { class: 'motif__note' }, t.motifNote)),
+        h('div', null, this.motifDesc, this.motifNote),
       ),
     );
     const controls = h(
@@ -677,6 +678,7 @@ export class App {
       motifPreview(motifCells(motif, doupCount), this.t.motifPreview(copy.name)),
     );
     this.motifDesc.textContent = copy.desc;
+    this.motifNote.textContent = this.t.motifNote[id] ?? '';
   }
 
   private partName(id: PartId): string {

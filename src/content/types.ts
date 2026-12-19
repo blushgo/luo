@@ -120,8 +120,8 @@ export interface Content {
   /** 花样选择（只在能换花样的组织下出现）。 */
   motifLabel: string;
   motifs: Record<MotifKey, { name: string; desc: string }>;
-  /** 花样小图下的说明：一格代表什么。 */
-  motifNote: string;
+  /** 花样小图下的说明：一格代表什么、深浅两色各是什么组织。按能换花样的组织分别写。 */
+  motifNote: Partial<Record<WeaveKey, string>>;
   /** 花样小图的文字替代。 */
   motifPreview: (name: string) => string;
   viewLabel: string;
