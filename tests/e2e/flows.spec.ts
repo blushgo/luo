@@ -1031,6 +1031,28 @@ test.describe('织成的布', () => {
     }
   });
 
+  test('光：草稿先画出来时还不算画完，要等完整的一张才撤掉“正在画”', async ({ page }) => {
+    // 把“稍等片刻再发”的那一下拉长：机器快的时候草稿会赶在完整的一张发出去之前回来，这里让它每次都这样。
+    await page.addInitScript(() => {
+      const original = window.setTimeout.bind(window);
+      window.setTimeout = ((fn: TimerHandler, ms?: number, ...rest: unknown[]) =>
+        original(fn, ms === 50 ? 500 : ms, ...rest)) as typeof window.setTimeout;
+    });
+    await prime(page, { tour: '1', clothLook: 'fabric' });
+    await open(page, '#heng3-top');
+    const card = page.locator('#cloth');
+    await clothReady(page);
+    await card.getByRole('slider', { name: '光的方向' }).fill('180');
+    await clothReady(page);
+    const settled = (await clothPixels(page)).sum;
+    // 刷新后没有草稿，只画完整的一张：两次应当一样。
+    await page.reload();
+    await page.waitForFunction(() => window.__luo !== undefined);
+    await clothReady(page);
+    await expect(card.getByRole('slider', { name: '光的方向' })).toHaveValue('180');
+    expect((await clothPixels(page)).sum).toBe(settled);
+  });
+
   test('光：存下的值不认识时退回从左上方照来', async ({ page }) => {
     await prime(page, {
       tour: '1',

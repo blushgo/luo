@@ -458,10 +458,15 @@ export class ClothCard {
   /** 按当前状态请求一次绘制（稍等片刻再发，连着点几下只算最后一次）。 */
   private request(): void {
     clearTimeout(this.timer);
+    this.timer = 0;
     if (!this.weave) return;
     // 不在视野里时先标成“待更新”，滚进来再画。
     this.setBusy(true);
-    if (this.visible) this.timer = window.setTimeout(() => this.send(), 50);
+    if (this.visible)
+      this.timer = window.setTimeout(() => {
+        this.timer = 0;
+        this.send();
+      }, 50);
   }
 
   private setBusy(busy: boolean): void {
@@ -563,7 +568,8 @@ export class ClothCard {
       ?.putImageData(new ImageData(res.data, res.pxWidth, res.pxHeight), 0, 0);
     this.drawn = key;
     this.done = res.id;
-    this.setBusy(false);
+    // 这一张（比如拖光时的草稿）回来时，后面还排着一次没发出去的：那一次画完才算画完。
+    if (!this.timer) this.setBusy(false);
     // 画这一张的时候光又动了：接着画下一张草稿。
     if (this.queued) {
       this.queued = false;
@@ -579,6 +585,8 @@ export class ClothCard {
     this.drawn = '';
     this.done = id;
     this.queued = false;
+    // 后面还排着一次没发出去的：让它去试，成不成由它说。
+    if (this.timer) return;
     this.setBusy(false);
     this.status.textContent = this.t.cloth.failed;
   }
