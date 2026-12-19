@@ -8,13 +8,18 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 permissions:
   contents: read
 
 jobs:
   check:
     name: 检查、构建、端到端
-    runs-on: ubuntu-24.04
+    # 仓库变量 RUNNER 设成 self-hosted 时用自己的 runner，见 pages.yml 开头的说明。
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -45,12 +50,24 @@ jobs:
 
       # 截图基线依赖字体：与本地生成基线时一致，用文泉驿正黑显示中文。
       - name: 安装 Chromium 和中文字体
+        if: runner.environment == 'github-hosted'
         run: |
           npx playwright install --with-deps chromium
           sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
 
       - name: 端到端测试（流程、无障碍、截图比对）
+        if: runner.environment == 'github-hosted'
         run: npm run e2e
+
+      # 自托管 runner 的系统、字体、显卡各不相同，截图基线对不上，
+      # 只跑流程和无障碍；截图比对在本机用 npm run e2e 或在 GitHub 托管的机器上跑。
+      - name: 安装 Chromium（自托管）
+        if: runner.environment == 'self-hosted'
+        run: npx playwright install chromium
+
+      - name: 端到端测试（流程、无障碍）
+        if: runner.environment == 'self-hosted'
+        run: npx playwright test --trace off flows a11y
 
       - name: 上传失败时的截图和报告
         if: failure()

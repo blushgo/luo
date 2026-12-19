@@ -53,6 +53,16 @@ npm run e2e:update   # 画面有意改动后，重新生成截图基线
 2. 私有仓库开 Pages 需要付费计划（GitHub Pro 或组织的 Team / Enterprise）；免费账号要先把仓库设为公开。注意：除 Enterprise Cloud 外，私有仓库发布出来的站点本身也是公开的。
 3. 账号的 Actions 要能正常运行（Settings → Billing 里没有付款问题）。
 
+### 用自己的机器跑（自托管 runner）
+
+两个工作流都可以改跑在你自己注册的 runner 上。GitHub 对自托管 runner 不计 Actions 分钟数，托管机器的额度或账单出问题时可以用它顶上。
+
+1. 仓库 **Settings → Actions → Runners → New self-hosted runner**，选机器的系统，按页面上给出的命令下载、`./config.sh` 注册、`./run.sh` 启动（想开机自启就用页面里提到的 `svc.sh install`）。机器要能访问 github.com，能下载 Node 22。
+2. 仓库 **Settings → Secrets and variables → Actions → Variables** 新建变量 `RUNNER`，值填 `self-hosted`。删掉这个变量就切回 GitHub 托管的 `ubuntu-24.04`。
+3. 在 Actions 页面手动运行 “Deploy to GitHub Pages”，或者推一个提交。
+
+在自托管 runner 上，CI 只跑流程和无障碍测试，不比对截图（截图基线绑定 Linux + 文泉驿字体 + 软件渲染）。注意：runner 会在你的机器上执行仓库里的工作流代码，只给自己能控制的仓库用；不要把它挂在接受外部 PR 的公开仓库上。
+
 构建产物全部用相对路径，地址栏状态在 `#` 后面，所以放在任何子路径下都能直接用，不需要 404 页或改 `base`。也可以把 `dist/` 原样上传到其他静态托管。
 
 ## 目录

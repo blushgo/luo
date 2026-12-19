@@ -2,9 +2,17 @@ name: Deploy to GitHub Pages
 
 # 默认分支有新提交时，构建并发布到 GitHub Pages；也可以在 Actions 页面手动触发。
 # 首次使用前要在仓库 Settings → Pages 里把 Source 设为 “GitHub Actions”。
+#
+# 跑在哪台机器上由仓库变量 RUNNER 决定（Settings → Secrets and variables →
+# Actions → Variables）：不设就用 GitHub 托管的 ubuntu-24.04；设成 self-hosted
+# 就用你自己注册的 runner（Linux、macOS、Windows 都行，需要能装 Node 22）。
 on:
   push:
   workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
 
 permissions:
   contents: read
@@ -20,7 +28,7 @@ jobs:
   build:
     name: 构建
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +49,8 @@ jobs:
 
       # source map 只在本地调试用，不随站点公开。
       - name: 去掉 source map
-        run: find dist -name '*.map' -delete
+        run: >-
+          node -e "const fs=require('fs');for(const f of fs.readdirSync('dist',{recursive:true}))if(String(f).endsWith('.map'))fs.rmSync('dist/'+f)"
 
       - uses: actions/configure-pages@v5
 
@@ -52,7 +61,7 @@ jobs:
   deploy:
     name: 发布
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
