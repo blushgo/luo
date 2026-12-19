@@ -19,7 +19,11 @@ jobs:
   check:
     name: 检查、构建、端到端
     # 仓库变量 RUNNER 设成 self-hosted 时用自己的 runner，见 pages.yml 开头的说明。
-    runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
+    # 从 fork 提来的 PR 一律用 GitHub 托管的机器：别人的代码不在自己的机器上跑。
+    runs-on: >-
+      ${{ (github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name != github.repository
+      && 'ubuntu-24.04') || vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

@@ -5,7 +5,7 @@ import type { Stage } from './helpers';
 /**
  * 视觉回归：11 种组织 × 5 个视角，再加花罗、罗地平纹花、平纹地绞花各自另外 5 种花样的俯视布面，
  * 以及“织成的布”（每种组织近看，起花的五种再加远看，一张分色），和放大花样的三张；
- * 桌面与手机各一套基线（共 184 张）。
+ * 桌面与手机各一套基线（共 186 张）。
  * 画面固定在一个确定的状态上，所以截图可复现。
  * 更新基线：`npm run e2e:update`，更新后要逐张看过再提交。
  */
@@ -146,6 +146,15 @@ test('花罗 · 自己画 · 画花样的格子', async ({ page }) => {
   const field = page.locator('.motif');
   await field.scrollIntoViewIfNeeded();
   await expect(field).toHaveScreenshot('motif-editor.png');
+});
+
+test('花罗 · 自己画 · 最长的花样（手机上要挪着看）', async ({ page }) => {
+  await prime(page);
+  await open(page, `#hua.${DRAWN}${DRAWN.slice(1)}-top`);
+  await page.evaluate(() => document.fonts.ready);
+  const editor = page.locator('.editor');
+  await editor.scrollIntoViewIfNeeded();
+  await expect(editor).toHaveScreenshot('motif-editor-long.png');
 });
 
 test('罗地平纹花 · 自己画 · 织成的布 · cloth-pinghua-drawn-far.png', async ({ page }) => {

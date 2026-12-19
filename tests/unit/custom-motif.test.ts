@@ -150,6 +150,42 @@ describe('自己画的花样：织机', () => {
     }
   });
 
+  it('左右不对称的花样：横向铺开时接缝两边不抢同一根地经', () => {
+    // “织成的布”把整宽的模型一个接一个铺开：最后一根绞经的右邻地经，就是下一个循环第 0 根的左邻。
+    const rand = rng(424242);
+    const grids = [
+      [row('#..........'), row('...........')],
+      [row('#.........#'), row('#..........'), row('..........#')],
+      ...Array.from({ length: 40 }, () => randomGrid(rand, 1 + Math.floor(rand() * 8), rand())),
+    ];
+    for (const grid of grids) {
+      const code = encodeMotif(grid);
+      for (const scale of MOTIF_SCALES) {
+        const n = MOTIF_WIDTH * scale;
+        for (const id of ['hualuo', 'pinghua'] as const) {
+          const def = WEAVES[id](code, scale, n);
+          def.picks.forEach((cells, r) => {
+            const last = cells[n - 1];
+            const first = cells[0];
+            const firstFlower = def.motif?.[r]?.[0] === true;
+            // 最后一根往右绕时，第 0 根不能同时往左绕（花罗），也不能正拿这根地经织平纹（罗地平纹花）。
+            const clash = last?.pos === 1 && (id === 'hualuo' ? first?.pos === -1 : firstFlower);
+            expect(clash, `${id}.${code}.${scale} 第 ${r} 梭`).toBe(false);
+          });
+        }
+      }
+    }
+  });
+
+  it('只取中间一段时两头不相接：最后一根绞经照常往右绕', () => {
+    // 放大 3 倍后织机只看得见正中 11 根；第 0 根在花部也不影响最后一根。
+    const code = encodeMotif([row('...####....'), row('...........')]);
+    const def = WEAVES.hualuo(code, 3);
+    expect(def.motif?.[0]?.[0]).toBe(true);
+    expect(def.motif?.[0]?.[10]).toBe(false);
+    expect(def.picks[2]?.[10]?.pos).toBe(1);
+  });
+
   it('织机上的花纹就是画的格子', () => {
     const grid = EDGE_CASES['竖条'] as boolean[][];
     const def = WEAVES.hualuo(encodeMotif(grid));

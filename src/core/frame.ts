@@ -571,7 +571,9 @@ function computeBeaterAndWeft(
   const keyOf = (row: number, seg: number) => row * maxSegs + seg;
 
   // 梭子：每种用梭子投的纬纱一把，每投一梭换一次方向；不投的时候停在上一梭的出口侧。
-  // 第二把起的梭箱依次往外排。
+  // 第二把起的梭箱依次往外排。外面那把投梭时要从里面那把停的地方经过，
+  // 所以有几把梭子时，不用的都放低搁在梭箱板上：轮到谁，开口时拿起来，投过去、打完纬，卷取时再放下。
+  const multi = model.shuttles.length > 1;
   const lastRow: number[] = [];
   model.shuttles.forEach((s, q) => {
     const pose = frame.shuttles[q] as Frame['shuttle'];
@@ -592,7 +594,13 @@ function computeBeaterAndWeft(
       pose.x = g.dir > 0 ? boxR : boxL;
       pose.dir = g.dir;
     }
-    pose.y = sy;
+    let lift = 1;
+    if (multi) {
+      if (gi < 0 || state.stage === 'twist') lift = 0;
+      else if (state.stage === 'shed') lift = smooth(p);
+      else if (state.stage === 'takeup') lift = 1 - smooth(p);
+    }
+    pose.y = sy - DIM.shuttleDrop * (1 - lift);
     pose.z = zShuttle;
     lastRow.push(last);
   });

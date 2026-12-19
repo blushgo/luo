@@ -156,6 +156,9 @@ export interface Content {
     length: (rows: number) => string;
     shorter: string;
     longer: string;
+    /** 格子比屏幕宽时，往前、往后挪着看的两个按钮。 */
+    panBack: string;
+    panOn: string;
     share: string;
   };
   viewLabel: string;
@@ -174,6 +177,8 @@ export interface Content {
     /** 画布的文字替代。motif 为空表示该组织没有花样可换。 */
     figure: (weave: string, motif: string | null, far: boolean) => string;
     loading: string;
+    /** 画不出来时（后台线程和主线程都失败）的提示。 */
+    failed: string;
     note: string;
   };
   parts: Record<PartKey, { name: string; body: string }>;

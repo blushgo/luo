@@ -1,6 +1,6 @@
 import type { PickCell, WeaveDef } from '../types';
 import { cell } from './layout';
-import { DEFAULT_MOTIF, motifCells } from './motifs';
+import { DEFAULT_MOTIF, motifCells, motifWraps } from './motifs';
 import type { Motif, MotifScale } from './motifs';
 import { NET_CYCLE, netLayout } from './sijing';
 
@@ -30,7 +30,9 @@ export function pinghua(
   scale: MotifScale = 1,
 ): WeaveDef {
   const grid = motifCells(motif, doupCount, scale);
-  const flower = (c: number, k: number): boolean => grid[c]?.[k] === true;
+  // 右邻（k + 1）到了最后一根时绕回第 0 根：花样左右相接，接缝处的地部绞经也不能绕花部的地经。
+  const wraps = motifWraps(motif, doupCount, scale);
+  const flower = (c: number, k: number): boolean => grid[c]?.[wraps ? k % doupCount : k] === true;
   const picks: PickCell[][] = [];
   const cells: boolean[][] = [];
   grid.forEach((cycleRow, c) => {

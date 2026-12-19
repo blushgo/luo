@@ -231,7 +231,16 @@ export function motifCells(
   scale: MotifScale = 1,
 ): boolean[][] {
   const grid = motifGrid(id, scale);
-  const width = MOTIF_WIDTH * scale;
+  const width = grid[0]?.length ?? 0;
   const offset = Math.floor((width - doupCount) / 2);
   return grid.map((row) => Array.from({ length: doupCount }, (_, k) => row[k + offset] === true));
+}
+
+/**
+ * 花样在这台织机上是不是左右相接：织机放得下整个花样时，最后一根绞经的右邻就是
+ * 下一个循环的第 0 根（“织成的布”正是这样横向铺开的），判断“右邻是不是花部”要绕回去看。
+ * 织机比花样窄、只取了中间一段时，两头不相接。
+ */
+export function motifWraps(id: Motif, doupCount: number, scale: MotifScale = 1): boolean {
+  return doupCount >= (motifGrid(id, scale)[0]?.length ?? 0);
 }

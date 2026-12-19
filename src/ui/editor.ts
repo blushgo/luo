@@ -31,6 +31,10 @@ export class MotifEditor {
   private readonly lengthOut: HTMLElement;
   private readonly shorterBtn: HTMLButtonElement;
   private readonly longerBtn: HTMLButtonElement;
+  private readonly wrapEl: HTMLElement;
+  private readonly panEl: HTMLElement;
+  private readonly panBackBtn: HTMLButtonElement;
+  private readonly panOnBtn: HTMLButtonElement;
 
   constructor(
     private readonly t: Content,
@@ -71,11 +75,18 @@ export class MotifEditor {
     });
     this.longerBtn = btn('+', () => this.resize(this.grid.length + 1), { 'aria-label': c.longer });
     this.lengthOut = h('span', { class: 'editor__length', 'aria-live': 'polite' });
+    // 格子上手指一拖就是画，没法用手指把它左右推；格子比屏幕宽时给两个按钮来挪。
+    this.wrapEl = h('div', { class: 'editor__wrap', onScroll: () => this.syncPan() }, this.gridEl);
+    this.panBackBtn = btn(c.panBack, () => this.pan(-1));
+    this.panOnBtn = btn(c.panOn, () => this.pan(1));
+    this.panEl = h('div', { class: 'editor__pan', hidden: true }, this.panBackBtn, this.panOnBtn);
+    new ResizeObserver(() => this.syncPan()).observe(this.wrapEl);
     this.el = h(
       'div',
       { class: 'editor' },
       h('p', { class: 'editor__note', id: helpId }, c.help),
-      h('div', { class: 'editor__wrap' }, this.gridEl),
+      this.wrapEl,
+      this.panEl,
       h(
         'div',
         { class: 'editor__tools' },
@@ -141,6 +152,7 @@ export class MotifEditor {
     }
     this.gridEl.replaceChildren(...rows);
     this.refresh();
+    this.syncPan();
     if (hadFocus) this.cellAt(...this.focus)?.focus();
   }
 
@@ -198,6 +210,26 @@ export class MotifEditor {
     this.grid = next.map((row) => [...row]);
     this.build();
     this.emit();
+  }
+
+  /** 格子比容器宽时显示“前面 / 后面”，到头的那个不能按。 */
+  private syncPan(): void {
+    const { scrollLeft, scrollWidth, clientWidth } = this.wrapEl;
+    const over = scrollWidth - clientWidth;
+    // 容器宽度为 0 说明还没显示出来，等显示了再算。
+    this.panEl.hidden = clientWidth === 0 || over <= 1;
+    this.panBackBtn.disabled = scrollLeft <= 1;
+    this.panOnBtn.disabled = scrollLeft >= over - 1;
+  }
+
+  private pan(dir: 1 | -1): void {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.wrapEl.scrollBy({
+      left: dir * this.wrapEl.clientWidth * 0.6,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    // 不带动画时位置当场就变了，按钮能不能按也当场更新（带动画时由 scroll 事件更新）。
+    this.syncPan();
   }
 
   private setMirror(on: boolean): void {

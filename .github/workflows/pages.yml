@@ -5,7 +5,8 @@ name: Deploy to GitHub Pages
 #
 # 跑在哪台机器上由仓库变量 RUNNER 决定（Settings → Secrets and variables →
 # Actions → Variables）：不设就用 GitHub 托管的 ubuntu-24.04；设成 self-hosted
-# 就用你自己注册的 runner（Linux、macOS、Windows 都行，需要能装 Node 22）。
+# 就用你自己注册的 runner（需要能装 Node 22；Linux 和 macOS 上跑过，Windows 的
+# 打包步骤是照官方 action 写的，没有实际跑过）。
 #
 # 仓库变量 PAGES 设成 off 时整个工作流跳过（例如仓库所在的账号用不了 Pages）。
 on:
@@ -22,8 +23,10 @@ permissions:
   id-token: write
 
 # 同一时间只发布一次；正在发布的不取消，免得站点停在半新半旧的状态。
+# 分组里带上分支名：别的分支的推送也会触发这个工作流（只是下面的 job 会跳过），
+# 不带分支名的话，它会把默认分支上排着队的那一次发布顶掉。
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -62,6 +65,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
             COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -h -C dist -cvf "$RUNNER_TEMP/artifact.tar" .
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            # 路径里有盘符的冒号，不加 --force-local 的话 tar 会把 C: 当成远程主机。
+            tar --dereference --hard-dereference -C dist -cvf "$RUNNER_TEMP/artifact.tar" --force-local .
           else
             tar --dereference --hard-dereference -C dist -cvf "$RUNNER_TEMP/artifact.tar" .
           fi

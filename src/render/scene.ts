@@ -584,7 +584,8 @@ export class LoomScene {
     for (const side of [-1, 1]) {
       const x0 = side < 0 ? xMin - DIM.boxOffset : xMax + DIM.boxOffset;
       const x = x0 + (side * extra) / 2;
-      const y = model.shuttleY - 0.13;
+      // 有几把梭子时梭箱板放低：不用的梭子搁在板上，投梭的那把从它上面飞过。
+      const y = model.shuttleY - 0.13 - (model.shuttles.length > 1 ? DIM.shuttleDrop : 0);
       this.root.add(
         this.box(1.25 + extra, 0.05, 0.5, x, y, model.z.shuttle, M.woodDark, 'shuttle'),
       );

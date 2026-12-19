@@ -873,6 +873,11 @@ button {
   position: relative;
 }
 
+.editor__pan {
+  display: flex;
+  gap: 6px;
+}
+
 .editor__tools {
   display: flex;
   flex-wrap: wrap;

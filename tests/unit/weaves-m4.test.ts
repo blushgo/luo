@@ -201,6 +201,45 @@ describe('织金罗', () => {
     w.supp?.splice(r, 1);
     expect(() => buildLoom(w)).toThrow(/闭合不了/);
   });
+
+  it('两把梭子不相撞：金线梭飞过地纬梭停的地方时，地纬梭已经放低；高度变化连续', () => {
+    // 梭身半长 0.52、连纬管高约 0.19（见 scene.ts）。
+    const LEN = 1.04;
+    const HEIGHT = 0.19;
+    let crossings = 0;
+    let prevY: number[] | null = null;
+    for (let pick = 0; pick < m.period * 2; pick++) {
+      for (const stage of STAGES) {
+        if (stageSkipped(m, pick, stage)) continue;
+        for (let i = 0; i <= 20; i++) {
+          const f = computeFrame(m, { pick, stage, progress: i / 20 });
+          const [a, b] = f.shuttles;
+          if (!a || !b) throw new Error('织金罗应有两把梭子');
+          const apart = Math.abs(a.x - b.x) >= LEN || Math.abs(a.y - b.y) >= HEIGHT;
+          expect(apart, `第 ${pick} 梭 ${stage} ${i / 20}`).toBe(true);
+          if (Math.abs(a.x - b.x) < LEN) crossings++;
+          // 投纬时在飞的那把一定在投梭的高度。
+          if (stage === 'insert' && i > 0 && i < 20)
+            expect(Math.max(a.y, b.y)).toBeCloseTo(m.shuttleY, 6);
+          const ys = [a.y, b.y];
+          if (prevY)
+            ys.forEach((y, q) => expect(Math.abs(y - (prevY?.[q] ?? y))).toBeLessThan(0.08));
+          prevY = ys;
+        }
+      }
+    }
+    // 确实有“从上面飞过”的时刻，否则这条检查是空的。
+    expect(crossings).toBeGreaterThan(0);
+  });
+
+  it('只有一把梭子的组织不受影响：梭子始终在投梭的高度', () => {
+    const one = loomOf('sijing');
+    for (const stage of STAGES) {
+      if (stageSkipped(one, 1, stage)) continue;
+      for (const progress of [0, 0.5, 1])
+        expect(computeFrame(one, { pick: 1, stage, progress }).shuttle.y).toBe(one.shuttleY);
+    }
+  });
 });
 
 describe('妆花罗', () => {

@@ -44,6 +44,8 @@ export class ClothCard {
   private readonly keys = new Map<number, string>();
   private timer = 0;
   private worker: Worker | null | undefined;
+  /** 发出去还没画完的最近一次请求：后台线程出错时拿它到主线程重算。 */
+  private pending: SwatchRequest | null = null;
 
   constructor(private readonly t: Content) {
     const c = t.cloth;
@@ -205,12 +207,17 @@ export class ClothCard {
       },
     };
     this.keys.set(req.id, key);
+    this.pending = req;
     const worker = this.ensureWorker();
-    if (worker) {
-      worker.postMessage(req);
-    } else {
-      void import('../render/swatchjob').then((m) => this.receive(m.renderSwatchRequest(req)));
-    }
+    if (worker) worker.postMessage(req);
+    else this.runLocal(req);
+  }
+
+  /** 在主线程算：没有后台线程，或者后台线程出了错时用。 */
+  private runLocal(req: SwatchRequest): void {
+    import('../render/swatchjob')
+      .then((m) => this.receive(m.renderSwatchRequest(req)))
+      .catch(() => this.fail(req.id));
   }
 
   /** 收到一次结果：只画最近一次请求的。 */
@@ -218,6 +225,7 @@ export class ClothCard {
     const key = this.keys.get(res.id) ?? '';
     this.keys.delete(res.id);
     if (res.id !== this.seq) return;
+    this.pending = null;
     this.canvas.width = res.pxWidth;
     this.canvas.height = res.pxHeight;
     this.canvas
@@ -228,14 +236,39 @@ export class ClothCard {
     this.setBusy(false);
   }
 
-  /** 后台线程；建不起来（极少数环境）就在主线程算。 */
+  /** 这一次没画出来：不再显示“正在画”，说明一下；下一次请求照常重试。 */
+  private fail(id: number): void {
+    this.keys.delete(id);
+    if (id !== this.seq) return;
+    this.pending = null;
+    this.drawn = '';
+    this.done = id;
+    this.setBusy(false);
+    this.status.textContent = this.t.cloth.failed;
+  }
+
+  /**
+   * 后台线程；建不起来就在主线程算。
+   * 线程脚本加载失败（比如页面开着的时候站点更新了，旧文件已经不在）或算的时候出错，
+   * 都不会有回信：这时关掉线程，把还没画完的那一次挪到主线程算，以后也都在主线程算。
+   */
   private ensureWorker(): Worker | null {
     if (this.worker === undefined) {
       try {
-        this.worker = new Worker(new URL('../render/swatch.worker.ts', import.meta.url), {
+        const worker = new Worker(new URL('../render/swatch.worker.ts', import.meta.url), {
           type: 'module',
         });
-        this.worker.onmessage = (e: MessageEvent<SwatchResponse>) => this.receive(e.data);
+        worker.onmessage = (e: MessageEvent<SwatchResponse>) => this.receive(e.data);
+        const broken = (e: Event): void => {
+          e.preventDefault();
+          if (this.worker !== worker) return;
+          worker.terminate();
+          this.worker = null;
+          if (this.pending) this.runLocal(this.pending);
+        };
+        worker.onerror = broken;
+        worker.onmessageerror = broken;
+        this.worker = worker;
       } catch {
         this.worker = null;
       }

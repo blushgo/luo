@@ -333,6 +333,55 @@ test.describe('基本流程', () => {
     );
   });
 
+  test('自己画花样：格子比屏幕宽时，用“前面”“后面”挪到每一列都点得到', async ({
+    page,
+    isMobile,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    // 16 格（最长）的花样。
+    await open(page, `#hua.x${'000'.repeat(16)}-top`);
+    const wrap = page.locator('.editor__wrap');
+    await wrap.scrollIntoViewIfNeeded();
+    await expect(page.locator('.editor__length')).toHaveText('16 格（64 梭）');
+    const over = await wrap.evaluate((el) => el.scrollWidth - el.clientWidth);
+    const pan = page.locator('.editor__pan');
+    if (!isMobile && over <= 1) {
+      // 宽屏放得下，不需要挪。
+      await expect(pan).toBeHidden();
+      return;
+    }
+    expect(over).toBeGreaterThan(1);
+    await expect(pan).toBeVisible();
+    const back = page.getByRole('button', { name: '← 前面' });
+    const on = page.getByRole('button', { name: '后面 →' });
+    await expect(back).toBeDisabled();
+    // 最后一列一开始在屏幕外。
+    const last = page.getByRole('gridcell', { name: '第 16 格，第 6 根绞经', exact: true });
+    const inside = async (): Promise<boolean> => {
+      const [w, c] = await Promise.all([wrap.boundingBox(), last.boundingBox()]);
+      return !!w && !!c && c.x >= w.x - 1 && c.x + c.width <= w.x + w.width + 1;
+    };
+    expect(await inside()).toBe(false);
+    // 每按一次往后挪一截，等它挪完再看还能不能按。
+    const left = (): Promise<number> => wrap.evaluate((el) => el.scrollLeft);
+    for (let i = 0; i < 6 && !(await on.isDisabled()); i++) {
+      const from = await left();
+      await on.click();
+      await expect.poll(left).toBeGreaterThan(from);
+    }
+    await expect(on).toBeDisabled();
+    await expect(back).toBeEnabled();
+    expect(await inside()).toBe(true);
+    // 用手指点最后一列：画得上。
+    const box = await last.boundingBox();
+    if (!box) throw new Error('找不到最后一列');
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(last).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(new RegExp(`#hua\\.x${'000'.repeat(15)}020-top$`));
+    await back.click();
+    await expect(on).toBeEnabled();
+  });
+
   test('横罗：不换边的那一梭，“绞转”被划掉并跳过', async ({ page }) => {
     await open(page, '#heng3-all');
     await page.getByRole('button', { name: '暂停' }).click();
@@ -638,6 +687,25 @@ test.describe('织成的布', () => {
     await clothReady(page);
     await expect(farBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(coded).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('后台线程的脚本加载不了时改在主线程画，不会一直停在“正在画”', async ({ page }) => {
+    // 比如页面开着的时候站点更新了，旧的线程脚本已经不在。
+    let blocked = 0;
+    await page.route(/swatch\.worker[^/]*\.js/, (route) => {
+      blocked++;
+      return route.abort();
+    });
+    await open(page, '#si-top');
+    await clothReady(page);
+    expect(blocked).toBeGreaterThan(0);
+    await expect(page.locator('.cloth__status')).toHaveText('');
+    expect((await clothPixels(page)).yarn).toBeGreaterThan(0.5);
+    // 之后换组织也照常画。
+    const before = await clothPixels(page);
+    await page.getByRole('button', { name: '二经绞纱' }).click();
+    await clothReady(page);
+    expect((await clothPixels(page)).sum).not.toBe(before.sum);
   });
 
   test('连点几下只留最后一次的结果', async ({ page }) => {
