@@ -1,3 +1,4 @@
+import { industrialText } from '../content/zh-CN';
 import type { Content, StageFacts, WeaveGroupKey } from '../content/types';
 import {
   MOTIF_IDS,
@@ -511,7 +512,23 @@ export class App {
           h('h1', { class: 'masthead__title' }, t.title),
           h('p', { class: 'masthead__sub' }, t.subtitle),
         ),
-        this.themeBtn,
+        h(
+          'div',
+          { class: 'masthead__actions' },
+          h(
+            'a',
+            {
+              class: 'machine-link',
+              href: '?mode=industrial' + location.hash,
+              onClick: (e) => {
+                (e.currentTarget as HTMLAnchorElement).href = '?mode=industrial' + location.hash;
+              },
+            },
+            icon('cube'),
+            industrialText.entry,
+          ),
+          this.themeBtn,
+        ),
       ),
       h(
         'main',

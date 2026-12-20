@@ -306,6 +306,14 @@ export class OrbitRig {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Keyboard and explicit controls use the same bounds as direct manipulation. */
+  adjust(dx: number, dy: number, factor: number): void {
+    this.stopTween();
+    if (dx || dy) this.rotate(dx, dy);
+    if (factor !== 1) this.zoom(factor);
+    this.onInteract();
+  }
+
   private stopTween(): void {
     this.tweenT = 1;
     this.from = null;
@@ -378,5 +386,47 @@ export class OrbitRig {
   private spread(): number {
     const [a, b] = [...this.pointers.values()];
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
+}
+
+/** Industrial GLB is Y-up, with the operator at +Z. Distances are in metres. */
+export const INDUSTRIAL_VIEWS = ['whole', 'head', 'heddles', 'rapier', 'warp', 'cloth'] as const;
+export type IndustrialView = (typeof INDUSTRIAL_VIEWS)[number];
+
+export function industrialPose(view: IndustrialView, camera: PerspectiveCamera): Pose {
+  const aspect = camera.aspect;
+  const detail = (
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    theta: number,
+    tilt: number,
+  ): Pose => ({
+    target: new Vector3(x, y, z),
+    theta: theta * DEG,
+    phi: (90 - tilt) * DEG,
+    radius: Math.max(w / aspect, h) / (2 * Math.tan((camera.fov * DEG) / 2)),
+  });
+  switch (view) {
+    case 'whole':
+      return fit(
+        camera,
+        { min: [-1.97, 0, -1.23], max: [1.879, 3.298, 1.11] },
+        26 * DEG,
+        75 * DEG,
+        aspect < 0.89 ? 1.043 : 0.982,
+      );
+    case 'head':
+      return detail(0, 2.587, 0, 3.47, 1.88, -18, 10);
+    case 'heddles':
+      return detail(0.06, 1.15, 0.031, 0.74, 0.477, 16, 31);
+    case 'rapier':
+      return detail(-0.46, 1.05, 0.32, 2.12, 1.21, -19, 33);
+    case 'warp':
+      return detail(0, 0.805, -0.824, 3.3, 1.55, 157, 19);
+    case 'cloth':
+      return detail(0, 0.79, 0.794, 2.758, 1.36, 13, 25);
   }
 }

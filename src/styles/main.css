@@ -1139,3 +1139,64 @@ button {
     outline-offset: 6px;
   }
 }
+
+.masthead__actions,
+.machine-link {
+  display: flex;
+  flex-shrink: 0;
+  gap: 9px;
+  align-items: center;
+}
+.machine-link {
+  border-radius: var(--radius);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 0 13px;
+  min-height: 42px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--panel);
+}
+.machine-link:hover {
+  border-color: var(--accent);
+}
+.machine-link .icon {
+  color: var(--accent);
+  width: 17px;
+}
+@media (max-width: 610px) {
+  .masthead {
+    position: relative;
+    display: block;
+  }
+  .masthead__title {
+    font-size: clamp(23px, 7.35vw, 32px);
+    min-height: 43px;
+    display: flex;
+    align-items: center;
+  }
+  .masthead__actions {
+    position: absolute;
+    top: 0;
+    right: 0;
+    gap: 6px;
+  }
+  .machine-link {
+    gap: 5px;
+    padding: 0 9px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 348px) {
+  .machine-link .icon {
+    display: none;
+  }
+}
+@media (max-width: 367px) {
+  .transport__btns .btn {
+    min-width: 0;
+    padding-inline: 5px;
+    font-size: 14px;
+  }
+}

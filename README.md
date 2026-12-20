@@ -8,6 +8,24 @@
 
 更多截图见 [`docs/screenshots/`](docs/screenshots/)：十一种组织 × 五个视角的总览（[桌面](docs/screenshots/overview-desktop.jpg)、[手机](docs/screenshots/overview-mobile.jpg)），以及深色主题和手机整页。
 
+## 工业花罗织机
+
+在页首点「工业织机」或直接打开 `?mode=industrial`。拖动旋转，滚轮或双指缩放，双击复位。可切换整机、提花龙头、绞综、引纬、双经轴和卷取六个视角。返回「织造原理」时，地址中的组织、花样和视角会保留。
+
+这是电子提花剑杆织机的静态概念模型。LUO J-1200 是示意编号，尺寸和线数做了简化，布面使用程序生成的花纹贴图。原有织造仿真仍是默认入口，进入工业模式时才加载 [整机 GLB](public/models/luo-jacquard.glb)。
+
+仓库已包含模型，运行和构建网站无需安装 Bob。如需修改整机，在仓库根目录运行以下命令。需要 Bob 0.1.10、Python 3 和 Node.js，建议在独立 Python 环境中安装依赖。
+
+```bash
+python3 -m pip install numpy 'Pillow>=10.1'
+npm ci --prefix scripts/industrial
+sh scripts/industrial/export.sh
+```
+
+如果 Bob 只能访问指定目录，可用 `BOB_WORKDIR="$HOME/Documents/Codex" sh scripts/industrial/export.sh` 临时传入生成的建模文件。
+
+[`loom.py`](scripts/industrial/loom.py) 生成 Bob 源文件 `out/bob/loom.pipe`。Bob 导出后，脚本检查实体封闭性，生成表面贴图，按机构和材质合并网格，烘焙接触阴影，校验并更新 GLB。中间产物留在 `out/bob/`。
+
 ## 运行、测试、构建
 
 需要 Node.js 22 或更新版本。
