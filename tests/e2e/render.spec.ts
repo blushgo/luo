@@ -113,6 +113,35 @@ for (const during of ['空闲', '拖光', '收紧']) {
   });
 }
 
+test('暂停时也能按 Tab 选中挤不下的部件，打开说明后可返回原标签', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await prime(page);
+  await open(page, '#sha-all');
+  await seek(page, 0, 'twist', 0.5);
+  const names = await page.locator('.tag.is-crowded').allTextContents();
+  expect(names.length).toBeGreaterThan(0);
+  const before = await state(page);
+  await page.locator('.tag').first().focus();
+  const tags = await page.locator('.tag').count();
+  for (let i = 0; i < tags && names.length; i++) {
+    await page.keyboard.press('Tab');
+    const focused = page.locator('.tag:focus');
+    if (!(await focused.count())) break;
+    const index = names.indexOf(await focused.innerText());
+    if (index < 0) continue;
+    const tag = page.locator('.tag').filter({ hasText: names.splice(index, 1)[0]! });
+    await expect(tag).toHaveCSS('opacity', '1');
+    await expectLabelsApart(page);
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tag).toBeFocused();
+  }
+  expect(names).toEqual([]);
+  expect(await state(page)).toEqual(before);
+});
+
 test('主画面离屏暂停计时，回来按原播放选择继续，手动暂停后读数归零', async ({ page }) => {
   await prime(page);
   await open(page);

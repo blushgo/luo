@@ -85,7 +85,7 @@ export async function seek(
 export async function expectLabelsApart(page: Page): Promise<void> {
   const boxes = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('.tag, .legend')]
-      .filter((el) => getComputedStyle(el).visibility === 'visible')
+      .filter((el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
       .map((el) => {
         const r = el.getBoundingClientRect();
         const after = getComputedStyle(el, '::after');

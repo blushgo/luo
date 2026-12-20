@@ -33,15 +33,27 @@ export class LabelLayer {
   private readonly items = new Map<PartId, Item>();
   private shown = true;
   private readonly touch = window.matchMedia('(pointer: coarse)');
+  private layout: Parameters<LabelLayer['update']> | null = null;
 
   constructor(private readonly onPick: (id: PartId, opener: HTMLElement) => void) {
     this.svg.setAttribute('class', 'labels__lines');
     this.svg.setAttribute('aria-hidden', 'true');
     this.el.append(this.svg);
+    // 暂停时也要立即为刚获得键盘焦点的部件腾出位置，无需重新绘制三维场景。
+    this.el.addEventListener('focusin', (event) => {
+      if (
+        this.layout &&
+        event.target instanceof HTMLElement &&
+        event.target.classList.contains('is-crowded')
+      ) {
+        this.update(...this.layout);
+      }
+    });
   }
 
   /** 设定这台织机上有哪些标签（换组织时调用）。 */
   setParts(parts: { id: PartId; name: string }[]): void {
+    this.layout = null;
     for (const it of this.items.values()) {
       it.button.remove();
       it.line.remove();
@@ -81,6 +93,7 @@ export class LabelLayer {
     stage: Stage,
   ): void {
     if (!this.shown) return;
+    this.layout = [anchors, width, height, blocked, stage];
     const placed: Rect[] = [];
     const byId = new Map(anchors.map((a) => [a.id, a]));
     // 与触屏上的 .tag::after 一致，连同扩大的点击区域一起避让。
@@ -88,9 +101,11 @@ export class LabelLayer {
     const padY = this.touch.matches ? 8 : 0;
     const step = HEIGHT + 2 * padY + 3;
     const items = [...this.items.values()];
-    if (width < 500) {
+    const focused = document.activeElement;
+    if (width < 500 || this.el.contains(focused)) {
       const rank = (it: Item): number => {
-        if (it.button === document.activeElement) return 0;
+        if (it.button === focused) return 0;
+        if (width >= 500) return 1;
         if (it.id === 'fell') return 1;
         return PRIORITY[stage].includes(it.id) ? 2 : 3;
       };
@@ -100,7 +115,8 @@ export class LabelLayer {
       const a = byId.get(it.id);
       if (!a) continue;
       if (!it.width) it.width = it.button.offsetWidth;
-      let ok = a.visible && it.width > 0;
+      const inView = a.visible && it.width > 0;
+      let ok = inView;
       let x = 0;
       let y = 0;
       if (ok) {
@@ -119,8 +135,16 @@ export class LabelLayer {
           ok = true;
           break;
         }
+        if (!ok && it.button === focused) {
+          // 锚点紧靠边角、候选位置都被图例挡住时，仍要能看见键盘焦点。
+          x = (width - it.width) / 2;
+          y = (height - HEIGHT) / 2;
+          ok = true;
+        }
       }
-      it.button.style.visibility = ok ? 'visible' : 'hidden';
+      // 出界的部件退出 Tab 顺序。仅因挤不下而隐藏的部件保留键盘入口。
+      it.button.style.visibility = inView ? 'visible' : 'hidden';
+      it.button.classList.toggle('is-crowded', inView && !ok);
       it.line.style.visibility = ok ? 'visible' : 'hidden';
       if (!ok) continue;
       placed.push([x - padX, y - padY, it.width + 2 * padX, HEIGHT + 2 * padY]);

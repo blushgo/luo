@@ -548,7 +548,10 @@ test.describe('基本流程', () => {
         const s = getComputedStyle(el);
         return {
           name: (el.getAttribute('aria-label') ?? el.textContent ?? el.id).trim(),
-          outlined: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2,
+          outlined:
+            el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+            s.outlineStyle !== 'none' &&
+            parseFloat(s.outlineWidth) >= 2,
         };
       });
       if (!info) continue;
@@ -1231,6 +1234,8 @@ test.describe('织成的布', () => {
   test('松紧：受力后才有两个滑块；拖着的时候纱就接着动，松手才记住；读屏的说法和文字替代跟着变；刷新后记得', async ({
     page,
   }) => {
+    // 强制逐帧演示多次收紧并刷新两次。高像素比下软件渲染需要更多时间。
+    test.slow();
     // 拖着就动要看这台机器画一帧多久：这里固定当作画得快。
     await paintSpeed(page, true);
     await prime(page, { tour: '1', clothLook: 'fabric' });

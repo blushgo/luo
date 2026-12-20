@@ -435,6 +435,12 @@ button {
   border-color: var(--ink);
 }
 
+/* 仅隐藏视觉与指针目标，Tab 到达时由标签层优先为它排位。 */
+.tag.is-crowded {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .pop {
   position: absolute;
   left: 10px;
