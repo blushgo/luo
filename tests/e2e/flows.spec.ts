@@ -1690,9 +1690,18 @@ test.describe('没有 WebGL 时', () => {
     });
     await expect(page.locator('.viewport__lost')).toBeVisible();
     await expect(page.locator('.viewport__lost')).toContainText('中断');
+    const stopped = await state(page);
+    await settle(page);
+    expect(await state(page)).toEqual(stopped);
+    expect(await page.evaluate(() => window.__luo?.fps())).toBe(0);
     await page.evaluate(() =>
       (window as unknown as { __ext: WEBGL_lose_context }).__ext.restoreContext(),
     );
     await expect(page.locator('.viewport__lost')).toBeHidden();
+    await page.waitForFunction(() => (window.__luo?.fps() ?? 0) > 0);
+    expect((await state(page)).mode).toBe(stopped.mode);
+    if (stopped.mode === 'play') {
+      await page.waitForFunction((t) => window.__luo?.state().progress !== t, stopped.progress);
+    }
   });
 });

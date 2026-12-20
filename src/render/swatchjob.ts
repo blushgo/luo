@@ -266,7 +266,7 @@ interface Run {
 export function createJobServer(
   post: (res: JobResponse, transfer: Transferable[]) => void,
   clock: JobClock = { now: () => performance.now(), later: (fn, ms) => void setTimeout(fn, ms) },
-): { handle(req: JobRequest): void } {
+): { handle(req: JobRequest): void; cancel(): void } {
   let run: Run | null = null;
   /** 主线程在等哪一轮的下一帧。 */
   let wanted: string | null = null;
@@ -372,7 +372,13 @@ export function createJobServer(
   };
 
   return {
+    cancel() {
+      run = null;
+      wanted = null;
+    },
     handle(req) {
+      // 转到显卡绘制后，不再保留整张布样的 CPU 几何缓冲。
+      if ('kind' in req) kept = null;
       if (!('kind' in req)) {
         const res = renderSwatchRequest(req);
         post(res, [res.data.buffer]);

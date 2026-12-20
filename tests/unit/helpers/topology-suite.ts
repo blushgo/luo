@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DIM, cellAt, computeFrame, gapOf } from '../../../src/core';
 import { mod } from '../../../src/core/math';
 import type { Frame, LoomModel, LoomState } from '../../../src/core';
-import { atZ, weftYAtX } from './geometry';
+import { atZ, segmentEnd, weftYAtX } from './geometry';
 import { VARIANTS, loomOf, stageStarts } from './sim';
 
 /** 布面上第 row 梭纬线的 z。 */
@@ -19,14 +19,18 @@ function crossingAt(
   zLo: number,
   zHi: number,
 ): { z: number; yDoup: number; yGround: number } | undefined {
-  const steps = 400;
+  // 合并两条折线的节点。相邻节点间 x 差是线性的，可以直接解出第一个交点。
+  let i = segmentEnd(doup, zLo);
+  let j = segmentEnd(ground, zLo);
   let prevZ = zLo;
   let prevD = atZ(doup, zLo)[0] - atZ(ground, zLo)[0];
-  for (let i = 1; i <= steps; i++) {
-    const z = zLo + ((zHi - zLo) * i) / steps;
+  while (prevZ < zHi) {
+    while ((doup[i] as number) <= prevZ) i += 3;
+    while ((ground[j] as number) <= prevZ) j += 3;
+    const z = Math.min(doup[i] ?? zHi, ground[j] ?? zHi, zHi);
     const d = atZ(doup, z)[0] - atZ(ground, z)[0];
-    if (d === 0 || d * prevD < 0) {
-      const zc = prevZ + ((z - prevZ) * Math.abs(prevD)) / (Math.abs(prevD) + Math.abs(d));
+    if (prevD === 0 || d === 0 || d * prevD < 0) {
+      const zc = prevD === 0 ? prevZ : prevZ + ((z - prevZ) * prevD) / (prevD - d);
       return { z: zc, yDoup: atZ(doup, zc)[1], yGround: atZ(ground, zc)[1] };
     }
     prevZ = z;
@@ -64,12 +68,16 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
       const yWeft = weftYAtX(weft, x);
       const shouldBeAbove = (model.lift[mod(row, model.period)] as boolean[])[ei] === true;
       const clearance = (y - yWeft) * (shouldBeAbove ? 1 : -1);
-      expect(clearance, `第 ${row} 梭经线 ${ei}`).toBeGreaterThanOrEqual(
-        e.radius + DIM.rWeft - 1e-3,
-      );
+      // 每帧检查全部交织点，只有不满足条件时才创建断言和诊断信息。
+      const min = e.radius + DIM.rWeft - 1e-3;
+      if (!(clearance >= min)) {
+        expect(clearance, `第 ${row} 梭经线 ${ei}`).toBeGreaterThanOrEqual(min);
+      }
       // 横向位置也与定义一致。
       const want = e.kind === 'doup' ? e.slots[cell.pos + 1] : e.x;
-      expect(x).toBeCloseTo(want as number, 3);
+      if (!(Math.abs(x - (want as number)) < 0.0005)) {
+        expect(x, `第 ${row} 梭经线 ${ei}`).toBeCloseTo(want as number, 3);
+      }
     });
 
     // 这一梭与下一梭之间若有绞口：绞经在两侧纬线之上、在地经之下。
@@ -89,19 +97,22 @@ function checkCloth(model: LoomModel, state: LoomState): { rows: number; crossin
           zw,
           zNext,
         );
-        expect(hit, `第 ${row}→${row + 1} 梭第 ${gi} 组应有绞口`).toBeDefined();
-        if (!hit) continue;
+        if (!hit) throw new Error(`第 ${row}→${row + 1} 梭第 ${gi} 组应有绞口`);
         crossings++;
         const need = (model.ends[g.doup]?.radius ?? 0) + (model.ends[groundIdx]?.radius ?? 0);
         // 绞经在地经之下，且隔开至少两线半径之和。
-        expect(hit.yGround - hit.yDoup).toBeGreaterThanOrEqual(need);
+        const gap = hit.yGround - hit.yDoup;
         // 横向换位集中在两梭之间的中段。
         const t = (hit.z - zw) / (zNext - zw);
-        expect(t).toBeGreaterThan(0.3);
-        expect(t).toBeLessThan(0.7);
         // 绞口两侧，绞经都压在纬线上。
         const lift = (r: number) => (model.lift[mod(r, model.period)] as boolean[])[g.doup];
-        expect(lift(row) && lift(row + 1)).toBe(true);
+        if (!(gap >= need && t > 0.3 && t < 0.7 && lift(row) && lift(row + 1))) {
+          const where = `第 ${row}→${row + 1} 梭第 ${gi} 组地经 ${groundIdx}`;
+          expect(gap, where).toBeGreaterThanOrEqual(need);
+          expect(t, where).toBeGreaterThan(0.3);
+          expect(t, where).toBeLessThan(0.7);
+          expect(lift(row) && lift(row + 1), where).toBe(true);
+        }
       }
     });
   }

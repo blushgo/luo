@@ -1,7 +1,7 @@
 {
   "name": "luo-weaving",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "罗的织造：绞经织物的 3D 交互仿真",
   "scripts": {

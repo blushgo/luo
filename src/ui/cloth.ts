@@ -17,6 +17,7 @@ import type {
   SwatchResponse,
   TensionLevels,
 } from '../render/swatchjob';
+import { ClothJobs } from './clothjobs';
 import { h } from './dom';
 import { motifCopy } from './motif';
 import { load, save } from './storage';
@@ -130,7 +131,14 @@ export class ClothCard {
   private seq = 0;
   private readonly keys = new Map<number, string>();
   private timer = 0;
-  private worker: Worker | null | undefined;
+  private readonly jobs = new ClothJobs(
+    (res) => this.receiveJob(res),
+    () => this.retryJobs(),
+    (req) => this.failJob(req),
+  );
+  /** 最近一帧布样的耗时，CPU 路径含后台队列和传输。 */
+  lastDrawMs = 0;
+  private sentAt = 0;
   /** 发出去还没画完的最近一次请求：后台线程出错时拿它到主线程重算。 */
   private pending: SwatchRequest | null = null;
   /** 显卡的画法：undefined 为还没试过，null 为用不了（改用逐像素的画法）。 */
@@ -150,8 +158,6 @@ export class ClothCard {
   private replay = false;
   /** 系统设了“减少动效”：不演收紧的过程。 */
   private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  /** 没有后台线程时，在主线程里顶替它的那一个。 */
-  private local: { handle(req: JobRequest): void } | null = null;
   /** 最近一次用显卡重画纱（不只是换光）用了多久（毫秒）；还没画过为 0。 */
   private heavy = 0;
   /** 已经约好下一帧用显卡重画。 */
@@ -693,14 +699,8 @@ export class ClothCard {
     };
     this.keys.set(req.id, key);
     this.pending = req;
-    this.post(req);
-  }
-
-  /** 交给后台线程；没有后台线程就在主线程算。 */
-  private post(req: JobRequest): void {
-    const worker = this.ensureWorker();
-    if (worker) worker.postMessage(req);
-    else this.runLocal(req);
+    this.sentAt = performance.now();
+    this.jobs.post(req);
   }
 
   /** 哪块布：组织、花样、花样大小。 */
@@ -738,6 +738,7 @@ export class ClothCard {
           let gpu: ClothGL | null = null;
           try {
             gpu = new m.ClothGL();
+            gpu.onLost = () => this.fallbackToCpu();
           } catch {
             // 没有 WebGL2，或着色器编译不过：改用逐像素的画法。
           }
@@ -778,7 +779,7 @@ export class ClothCard {
     // 先前那一轮作废（后台线程一次只算一轮）。
     this.running = '';
     this.frameAsked = false;
-    this.post(req);
+    this.jobs.post(req);
   }
 
   /** 纱的位置到了：交给显卡，然后画。live 时这只是开头，后面的一步一步要。 */
@@ -829,7 +830,7 @@ export class ClothCard {
     if (this.frameAsked || !this.running) return;
     this.frameAsked = true;
     // 画得慢就不要中途的了：让后台尽快算完，只回最后一帧。
-    this.post({ kind: 'frame', key: this.running, ...(this.slow() ? { rest: true } : {}) });
+    this.jobs.post({ kind: 'frame', key: this.running, ...(this.slow() ? { rest: true } : {}) });
   }
 
   /** 约好下一帧用显卡重画（一帧里约几次也只画一次）。这一小会儿只标“正在画”，不出文字。 */
@@ -842,6 +843,30 @@ export class ClothCard {
     });
   }
 
+  /** 显卡丢失或画不出来时，只切换一次。旧的收紧动画、回信和贴图一并作废。 */
+  private fallbackToCpu(): void {
+    if (!this.gpu) return;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.gpu.dispose();
+    this.gpu = null;
+    this.jobs.cancel();
+    this.cellHeld = '';
+    this.cellAsked = null;
+    this.heldCloth = '';
+    this.heldTension = null;
+    this.running = '';
+    this.frameAsked = false;
+    this.replay = false;
+    this.done = ++this.seq;
+    this.keys.clear();
+    this.pending = null;
+    this.drawn = '';
+    this.queued = false;
+    this.drafting = false;
+    this.request();
+  }
+
   private paint(): void {
     const v = this.layout();
     const gpu = this.gpu;
@@ -849,10 +874,9 @@ export class ClothCard {
       this.request();
       return;
     }
-    let ok = false;
     const began = performance.now();
     try {
-      ok = gpu.draw({
+      const ok = gpu.draw({
         pxWidth: v.pxW,
         pxHeight: v.pxH,
         width: v.width,
@@ -864,30 +888,26 @@ export class ClothCard {
         fabric: { ...FABRIC, light: this.light },
         dye: v.dye,
       });
+      const ctx = ok ? this.canvas.getContext('2d') : null;
+      if (!ctx) {
+        this.fallbackToCpu();
+        return;
+      }
+      if (this.canvas.width !== v.pxW || this.canvas.height !== v.pxH) {
+        this.canvas.width = v.pxW;
+        this.canvas.height = v.pxH;
+      }
+      ctx.drawImage(gpu.canvas, 0, 0);
     } catch {
-      // 显卡上出了错（比如显存不够）：下面改用逐像素的画法。
-    }
-    const ctx = ok ? this.canvas.getContext('2d') : null;
-    if (!ctx) {
-      // 显卡画不了了（上下文丢了）：以后都用逐像素的画法。
-      this.gpu = null;
-      this.cellHeld = '';
-      this.heldCloth = '';
-      this.running = '';
-      this.request();
+      this.fallbackToCpu();
       return;
     }
+    this.lastDrawMs = performance.now() - began;
+    if (gpu.redrew) this.heavy = this.lastDrawMs;
     // 正在后台线程里算的那一张作废。
     this.done = ++this.seq;
     this.pending = null;
     this.drawn = '';
-    if (this.canvas.width !== v.pxW || this.canvas.height !== v.pxH) {
-      this.canvas.width = v.pxW;
-      this.canvas.height = v.pxH;
-    }
-    // 贴过来这一下要等显卡把这一帧画完，所以到这里为止就是画这一帧实际用的时间。
-    ctx.drawImage(gpu.canvas, 0, 0);
-    if (gpu.redrew) this.heavy = performance.now() - began;
     this.canvas.dataset.renderer = 'gpu';
     // 纱还在收紧：这一帧只是中途，要下一步；走完了才算画完。
     if (this.running) {
@@ -901,25 +921,28 @@ export class ClothCard {
     return this.heavy > SLOW_FRAME;
   }
 
-  /** 在主线程算：没有后台线程，或者后台线程出了错时用。回信错开到下一个任务里，和后台线程一样。 */
-  private runLocal(req: JobRequest): void {
-    import('../render/swatchjob')
-      .then((m) => {
-        this.local ??= m.createJobServer(
-          (res) => void window.setTimeout(() => this.receiveJob(res), 0),
-        );
-        this.local.handle(req);
-      })
-      .catch(() => {
-        if (!('kind' in req)) this.fail(req.id);
-        else if (req.kind === 'frame' ? req.key === this.running : this.cellAsked === req) {
-          this.cellAsked = null;
-          this.running = '';
-          this.cellHeld = '';
-          this.setBusy(false);
-          this.status.textContent = this.t.cloth.failed;
-        }
-      });
+  /** 线程脚本或任务出错时，最后一次未完成的请求挪到主线程重算。 */
+  private retryJobs(): void {
+    if (this.pending) this.jobs.post(this.pending);
+    if (this.cellAsked) this.jobs.post(this.cellAsked);
+    else if (this.running) {
+      this.running = '';
+      this.frameAsked = false;
+      this.cellHeld = '';
+      this.heldCloth = '';
+      this.request();
+    }
+  }
+
+  private failJob(req: JobRequest): void {
+    if (!('kind' in req)) this.fail(req.id);
+    else if (req.kind === 'frame' ? req.key === this.running : this.cellAsked === req) {
+      this.cellAsked = null;
+      this.running = '';
+      this.cellHeld = '';
+      this.setBusy(false);
+      this.status.textContent = this.t.cloth.failed;
+    }
   }
 
   private receiveJob(res: JobResponse): void {
@@ -941,6 +964,7 @@ export class ClothCard {
       ?.putImageData(new ImageData(res.data, res.pxWidth, res.pxHeight), 0, 0);
     this.drawn = key;
     this.done = res.id;
+    this.lastDrawMs = performance.now() - this.sentAt;
     this.canvas.dataset.renderer = 'cpu';
     // 这一张（比如拖光时的草稿）回来时，后面还排着一次没发出去的：那一次画完才算画完。
     if (!this.timer) this.setBusy(false);
@@ -963,44 +987,6 @@ export class ClothCard {
     if (this.timer) return;
     this.setBusy(false);
     this.status.textContent = this.t.cloth.failed;
-  }
-
-  /**
-   * 后台线程；建不起来就在主线程算。
-   * 线程脚本加载失败（比如页面开着的时候站点更新了，旧文件已经不在）或算的时候出错，
-   * 都不会有回信：这时关掉线程，把还没画完的那一次挪到主线程算，以后也都在主线程算。
-   */
-  private ensureWorker(): Worker | null {
-    if (this.worker === undefined) {
-      try {
-        const worker = new Worker(new URL('../render/swatch.worker.ts', import.meta.url), {
-          type: 'module',
-        });
-        worker.onmessage = (e: MessageEvent<JobResponse>) => this.receiveJob(e.data);
-        const broken = (e: Event): void => {
-          e.preventDefault();
-          if (this.worker !== worker) return;
-          worker.terminate();
-          this.worker = null;
-          if (this.pending) this.runLocal(this.pending);
-          if (this.cellAsked) this.runLocal(this.cellAsked);
-          else if (this.running) {
-            // 收紧到一半后台线程没了：在主线程从头再走这一轮。
-            this.running = '';
-            this.frameAsked = false;
-            this.cellHeld = '';
-            this.heldCloth = '';
-            this.request();
-          }
-        };
-        worker.onerror = broken;
-        worker.onmessageerror = broken;
-        this.worker = worker;
-      } catch {
-        this.worker = null;
-      }
-    }
-    return this.worker;
   }
 }
 

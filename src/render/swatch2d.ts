@@ -3,6 +3,7 @@ import type { Swatch, SwatchYarn } from '../core';
 import { dyeOf } from './dyes';
 import type { Dye } from './dyes';
 import { PALETTE } from './palette';
+import { samplesPerAxis } from './sampling';
 
 /**
  * 布样的画法：在 CPU 上逐像素画（不依赖 WebGL）。分两遍：
@@ -191,7 +192,7 @@ export function rasterizeGeometry(
   height: number,
   style: SwatchStyle,
 ): SwatchBuffer {
-  const ss = Math.max(1, Math.min(3, Math.round(style.samples ?? 1)));
+  const ss = samplesPerAxis(width, height, style.samples ?? 1);
   const uneven = style.fabric?.uneven ?? 0;
   const W = width * ss;
   const Hh = height * ss;

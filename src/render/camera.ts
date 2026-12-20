@@ -203,6 +203,7 @@ export class OrbitRig {
   readonly camera = new PerspectiveCamera(30, 1.6, 0.1, 200);
   private pose: Pose = { target: new Vector3(), radius: 12, theta: Math.PI, phi: 1 };
   private home: Pose = { ...this.pose, target: new Vector3() };
+  private manual = false;
   private from: Pose | null = null;
   private tweenT = 1;
   private readonly pointers = new Map<number, { x: number; y: number }>();
@@ -237,6 +238,7 @@ export class OrbitRig {
 
   /** 设定目标姿态（一个预设）。animate 为 false 时直接到位。 */
   goTo(pose: Pose, animate: boolean): void {
+    this.manual = false;
     this.home = { ...pose, target: pose.target.clone() };
     if (animate) {
       this.from = { ...this.pose, target: this.pose.target.clone() };
@@ -286,6 +288,18 @@ export class OrbitRig {
     this.camera.updateProjectionMatrix();
   }
 
+  /** 画幅变化后重算预设。手动构图保留视角和相对预设的缩放倍数。 */
+  refit(home: Pose): void {
+    if (!this.manual) {
+      this.goTo(home, false);
+      return;
+    }
+    const zoom = this.pose.radius / this.home.radius;
+    this.home = { ...home, target: home.target.clone() };
+    this.apply({ ...this.pose, target: home.target, radius: home.radius * zoom });
+    this.onChange();
+  }
+
   private apply(pose: Pose): void {
     this.pose = { ...pose, target: pose.target.clone() };
     place(this.camera, this.pose);
@@ -298,6 +312,7 @@ export class OrbitRig {
   }
 
   private rotate(dx: number, dy: number): void {
+    this.manual = true;
     const k = (Math.PI * 1.2) / Math.max(200, this.el.clientHeight);
     this.pose.theta -= dx * k;
     this.pose.phi = Math.min(PHI_MAX, Math.max(PHI_MIN, this.pose.phi - dy * k));
@@ -306,6 +321,7 @@ export class OrbitRig {
   }
 
   private zoom(factor: number): void {
+    this.manual = true;
     const r = this.pose.radius * factor;
     this.pose.radius = Math.min(this.home.radius * 2.5, Math.max(this.home.radius * 0.3, r));
     this.apply(this.pose);
@@ -356,7 +372,7 @@ export class OrbitRig {
   };
 
   private readonly reset = (): void => {
-    this.goTo(this.home, true);
+    this.goTo(this.home, !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   };
 
   private spread(): number {

@@ -106,22 +106,29 @@ export function maxPointShift(a: Float32Array, b: Float32Array): number {
   return best;
 }
 
+/** 折线沿 z 单调，二分找包含 z 的第一段，返回末端 z 在缓冲区里的下标。 */
+export function segmentEnd(line: Float32Array, z: number): number {
+  let lo = 1;
+  let hi = line.length / 3 - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if ((line[mid * 3 + 2] as number) < z) lo = mid + 1;
+    else hi = mid;
+  }
+  const end = lo * 3 + 2;
+  if (z >= (line[end - 3] as number) && z <= (line[end] as number)) return end;
+  throw new Error(`z = ${z} 不在折线范围内`);
+}
+
 /** 沿 z 单调的折线在 z 处的 [x, y]（线性插值）。 */
 export function atZ(line: Float32Array, z: number): [number, number] {
-  const n = line.length / 3;
-  for (let i = 0; i + 1 < n; i++) {
-    const z0 = line[i * 3 + 2] as number;
-    const z1 = line[i * 3 + 5] as number;
-    if (z >= z0 && z <= z1) {
-      const t = z1 > z0 ? (z - z0) / (z1 - z0) : 0;
-      return [
-        (line[i * 3] as number) + ((line[i * 3 + 3] as number) - (line[i * 3] as number)) * t,
-        (line[i * 3 + 1] as number) +
-          ((line[i * 3 + 4] as number) - (line[i * 3 + 1] as number)) * t,
-      ];
-    }
-  }
-  throw new Error(`z = ${z} 不在折线范围内`);
+  const end = segmentEnd(line, z);
+  const z0 = line[end - 3] as number;
+  const z1 = line[end] as number;
+  const t = z1 > z0 ? (z - z0) / (z1 - z0) : 0;
+  const x = line[end - 5] as number;
+  const y = line[end - 4] as number;
+  return [x + ((line[end - 2] as number) - x) * t, y + ((line[end - 1] as number) - y) * t];
 }
 
 /** 沿 x 排列的纬线（跳过第一个回弯点）在 x 处的 y。 */

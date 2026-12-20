@@ -32,7 +32,6 @@ export class TubeBatch {
   private readonly sin: Float32Array;
   private readonly colors: Float32Array;
   private readonly colorAttr: BufferAttribute;
-  private colorDirty = false;
 
   /**
    * @param specs 每条线的规格
@@ -78,23 +77,24 @@ export class TubeBatch {
           const b = v0 + i * radial + ((j + 1) % radial);
           const c = a + radial;
           const d = b + radial;
+          // B = T × N，先绕截面走，再沿纱前进，三角形正面才朝外。
           index[o++] = a;
-          index[o++] = c;
-          index[o++] = b;
           index[o++] = b;
           index[o++] = c;
+          index[o++] = b;
           index[o++] = d;
+          index[o++] = c;
         }
       }
       // 两端封口。
       const last = v0 + (s.points - 1) * radial;
       for (let j = 1; j + 1 < radial; j++) {
         index[o++] = v0;
-        index[o++] = v0 + j;
         index[o++] = v0 + j + 1;
+        index[o++] = v0 + j;
         index[o++] = last;
-        index[o++] = last + j + 1;
         index[o++] = last + j;
+        index[o++] = last + j + 1;
       }
     });
     this.posAttr = new BufferAttribute(this.positions, 3);
@@ -104,6 +104,8 @@ export class TubeBatch {
     this.geometry.setAttribute('position', this.posAttr);
     this.geometry.setAttribute('normal', this.normAttr);
     this.colorAttr = new BufferAttribute(colors, 3);
+    // 首次建缓冲区会整块上传，清掉之前标记的局部范围。
+    this.colorAttr.onUpload(() => this.colorAttr.clearUpdateRanges());
     this.geometry.setAttribute('color', this.colorAttr);
     this.geometry.setIndex(new BufferAttribute(index, 1));
     this.cos = new Float32Array(radial);
@@ -244,17 +246,34 @@ export class TubeBatch {
         this.colors[c + 2] = c3[2];
       }
     }
-    this.colorDirty = true;
+    this.colorAttr.addUpdateRange(v0 * 3, spec.points * this.radial * 3);
+    this.colorAttr.needsUpdate = true;
   }
 
-  /** 改写完一帧后调用，把数据交给 GPU。 */
-  commit(): void {
-    this.posAttr.needsUpdate = true;
-    this.normAttr.needsUpdate = true;
-    if (this.colorDirty) {
-      this.colorAttr.needsUpdate = true;
-      this.colorDirty = false;
+  /** 只绘制从第 0 条起、本帧连续写过的管。绘制范围用索引数，上传范围用浮点数。 */
+  commit(lines = this.specs.length): void {
+    const next = this.indexRange[lines];
+    const indices = next ? next[0] : (this.geometry.index?.count ?? 0);
+    this.geometry.setDrawRange(0, indices);
+    if (!lines) return;
+    for (const attr of [this.posAttr, this.normAttr]) {
+      // 同一帧可能多次更新，最后一次写满了全部有效顶点。
+      attr.clearUpdateRanges();
+      if (next) attr.addUpdateRange(0, (this.vertexStart[lines] as number) * 3);
+      attr.needsUpdate = true;
     }
+  }
+
+  /** 同一材质、索引连续的纱合成一次绘制，不改变点选用的三角形顺序。 */
+  groupByHighlight(ends: ReadonlySet<number> | null): void {
+    const geo = this.geometry;
+    geo.clearGroups();
+    this.indexRange.forEach(([start, count], i) => {
+      const material = ends && !ends.has(i) ? 1 : 0;
+      const last = geo.groups.at(-1);
+      if (last?.materialIndex === material) last.count += count;
+      else geo.addGroup(start, count, material);
+    });
   }
 
   dispose(): void {

@@ -1,3 +1,4 @@
+import type { Stage } from '../core';
 import type { LabelAnchor, PartId } from '../render/scene';
 import { h } from './dom';
 
@@ -13,6 +14,14 @@ export type Rect = [number, number, number, number];
 
 const HEIGHT = 24;
 const GAP = 10;
+/** 小屏优先留出当前步骤所用部件的位置，DOM 和键盘焦点顺序仍按原有顺序。 */
+const PRIORITY: Record<Stage, readonly PartId[]> = {
+  twist: ['loop', 'doupA', 'doupB'],
+  shed: ['doupA', 'doupB', 'groundHeald', 'backHeald'],
+  insert: ['shuttle'],
+  beat: ['reed', 'sword'],
+  takeup: ['roller'],
+};
 
 /**
  * 画布上的部件标签：DOM 按钮叠在三维画面上，位置由场景里的锚点投影而来。
@@ -23,6 +32,7 @@ export class LabelLayer {
   private readonly svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   private readonly items = new Map<PartId, Item>();
   private shown = true;
+  private readonly touch = window.matchMedia('(pointer: coarse)');
 
   constructor(private readonly onPick: (id: PartId, opener: HTMLElement) => void) {
     this.svg.setAttribute('class', 'labels__lines');
@@ -55,16 +65,38 @@ export class LabelLayer {
     this.el.hidden = !shown;
   }
 
+  resetWidths(): void {
+    for (const it of this.items.values()) it.width = 0;
+  }
+
   /**
    * 按锚点重新摆放。width / height 是画布的 CSS 尺寸；
    * blocked 是画面上已被图例、按钮占掉的矩形（x, y, 宽, 高）。
    */
-  update(anchors: LabelAnchor[], width: number, height: number, blocked: Rect[]): void {
+  update(
+    anchors: LabelAnchor[],
+    width: number,
+    height: number,
+    blocked: Rect[],
+    stage: Stage,
+  ): void {
     if (!this.shown) return;
     const placed: Rect[] = [];
     const byId = new Map(anchors.map((a) => [a.id, a]));
-    // 按 setParts 给的顺序摆：排在前面的优先占位置。
-    for (const it of this.items.values()) {
+    // 与触屏上的 .tag::after 一致，连同扩大的点击区域一起避让。
+    const padX = this.touch.matches ? 4 : 0;
+    const padY = this.touch.matches ? 8 : 0;
+    const step = HEIGHT + 2 * padY + 3;
+    const items = [...this.items.values()];
+    if (width < 500) {
+      const rank = (it: Item): number => {
+        if (it.button === document.activeElement) return 0;
+        if (it.id === 'fell') return 1;
+        return PRIORITY[stage].includes(it.id) ? 2 : 3;
+      };
+      items.sort((a, b) => rank(a) - rank(b));
+    }
+    for (const it of items) {
       const a = byId.get(it.id);
       if (!a) continue;
       if (!it.width) it.width = it.button.offsetWidth;
@@ -75,14 +107,14 @@ export class LabelLayer {
         ok = false;
         const right = a.x + GAP + it.width < width - 6;
         x = right ? a.x + GAP : a.x - GAP - it.width;
-        for (const dy of [0, -HEIGHT - 3, HEIGHT + 3, -2 * HEIGHT - 6, 2 * HEIGHT + 6]) {
+        for (const dy of [0, -step, step, -2 * step, 2 * step]) {
           y = a.y - HEIGHT / 2 + dy;
-          if (x < 6 || y < 6 || y + HEIGHT > height - 6) continue;
+          if (x < 6 || y - padY < 6 || y + HEIGHT + padY > height - 6) continue;
           const hit = (r: Rect): boolean =>
-            x < r[0] + r[2] + 4 &&
-            x + it.width + 4 > r[0] &&
-            y < r[1] + r[3] + 3 &&
-            y + HEIGHT + 3 > r[1];
+            x - padX < r[0] + r[2] + 4 &&
+            x + it.width + padX + 4 > r[0] &&
+            y - padY < r[1] + r[3] + 3 &&
+            y + HEIGHT + padY + 3 > r[1];
           if (placed.some(hit) || blocked.some(hit)) continue;
           ok = true;
           break;
@@ -91,7 +123,7 @@ export class LabelLayer {
       it.button.style.visibility = ok ? 'visible' : 'hidden';
       it.line.style.visibility = ok ? 'visible' : 'hidden';
       if (!ok) continue;
-      placed.push([x, y, it.width, HEIGHT]);
+      placed.push([x - padX, y - padY, it.width + 2 * padX, HEIGHT + 2 * padY]);
       it.button.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       const lx = x > a.x ? x : x + it.width;
       it.line.setAttribute('x1', a.x.toFixed(1));

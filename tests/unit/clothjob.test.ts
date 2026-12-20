@@ -30,6 +30,7 @@ const CHUNK = Math.ceil(STEPS / (MIN_FRAMES + 1));
  */
 function bench(cost = 0): {
   out: JobResponse[];
+  cancel(): void;
   send(req: JobRequest): void;
   pass(ms: number): void;
   cells(): CellResponse[];
@@ -45,6 +46,7 @@ function bench(cost = 0): {
   });
   return {
     out,
+    cancel: () => server.cancel(),
     send: (req) => server.handle(req),
     pass(ms) {
       const until = now + ms;
@@ -110,6 +112,16 @@ function drain(b: ReturnType<typeof bench>, key: string, gap = STEP_MS): FrameRe
 const flat = (cell: ClothCell): number[] => Array.from(cellPositions(cell));
 
 describe('后台任务：一步一步收紧', () => {
+  it('显卡降级时中止收紧，不再交付已排队的旧帧', () => {
+    const b = bench();
+    b.send(run('gauze', 'cancel', undefined, { replay: true }));
+    expect(b.cells()[0]?.live).toBe(true);
+    b.send({ kind: 'frame', key: 'cancel' });
+    b.cancel();
+    b.pass(5000);
+    expect(b.frames()).toHaveLength(0);
+  });
+
   it('开始一轮：马上回开头的位置（理想走法），标明后面还有', () => {
     const b = bench();
     b.send(run('gauze', 'a', { warp: 1, weft: 1 }));

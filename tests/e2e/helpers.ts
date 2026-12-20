@@ -81,14 +81,23 @@ export async function seek(
   await settle(page);
 }
 
-/** 画布上可见的标签两两不重叠。 */
+/** 可见标签连同触屏扩大的点击区两两不重叠，也不遮挡图例。 */
 export async function expectLabelsApart(page: Page): Promise<void> {
   const boxes = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('.tag')]
+    [...document.querySelectorAll<HTMLElement>('.tag, .legend')]
       .filter((el) => getComputedStyle(el).visibility === 'visible')
       .map((el) => {
         const r = el.getBoundingClientRect();
-        return { name: el.textContent ?? '', x: r.left, y: r.top, w: r.width, h: r.height };
+        const after = getComputedStyle(el, '::after');
+        const dx = parseFloat(after.left) || 0;
+        const dy = parseFloat(after.top) || 0;
+        return {
+          name: el.textContent ?? '',
+          x: r.left + dx,
+          y: r.top + dy,
+          w: r.width - 2 * dx,
+          h: r.height - 2 * dy,
+        };
       }),
   );
   for (let i = 0; i < boxes.length; i++) {

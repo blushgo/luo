@@ -26,12 +26,14 @@ import {
 } from 'three';
 import type { Material, Object3D } from 'three';
 import { DIM, maxWeftRows } from '../core';
-import type { Frame, GroupDef, HealdKind, LoomModel, WeftStream } from '../core';
+import type { Frame, GroupDef, HealdKind, LoomModel } from '../core';
 import { OrbitRig, presetPose } from './camera';
 import { frameDims } from './layout';
 import type { ViewId } from './camera';
 import { PALETTE } from './palette';
 import { TubeBatch } from './tubes';
+import { bend, createWeftPools, rgb, updateWefts } from './wefts';
+import type { WeftPool } from './wefts';
 import type { TubeSpec } from './tubes';
 
 /** 可以贴标签、可以点开解释的部件。 */
@@ -66,26 +68,7 @@ export interface LabelAnchor {
 
 const SIGMA = DIM.shedSlope;
 const WARP_RADIAL = 6;
-const WEFT_RADIAL = 5;
 const CORNER = 0.1;
-
-const rgb = (hex: number): [number, number, number] => {
-  const c = new Color(hex);
-  return [c.r, c.g, c.b];
-};
-
-/** 一池纬线管：地纬、通梭附加纬、挖梭附加纬各用一池。 */
-interface WeftPool {
-  kind: WeftStream['kind'];
-  batch: TubeBatch;
-  /** 池里有几条管。 */
-  lines: number;
-  /** 每条管当前是按哪一段纱（weftKey）上的色；NaN 还没上色。 */
-  keyOf: Float64Array;
-}
-
-/** 附加纬沉在布背时混进去的灰色（线性空间）。 */
-const BACK_TINT: [number, number, number] = rgb(0x6f6a60);
 
 const HEALD_PART: Record<HealdKind, PartId> = {
   ground: 'groundHeald',
@@ -176,11 +159,26 @@ export class LoomScene {
     weftYarn: new MeshLambertMaterial({ color: PALETTE.weft }),
   };
 
-  /** 相机动了或内容变了，标签需要重新定位。 */
-  onLayout: () => void = () => {};
   /** WebGL 上下文丢失 / 恢复。 */
+  private lost = false;
   onContextLost: () => void = () => {};
   onContextRestored: () => void = () => {};
+
+  get contextLost(): boolean {
+    return this.lost;
+  }
+
+  private readonly lose = (e: Event): void => {
+    e.preventDefault();
+    this.lost = true;
+    this.onContextLost();
+  };
+
+  private readonly restore = (): void => {
+    this.lost = false;
+    this.invalidate();
+    this.onContextRestored();
+  };
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -192,14 +190,8 @@ export class LoomScene {
     this.scene.add(this.root);
     this.rig = new OrbitRig(canvas);
     this.rig.onChange = () => this.invalidate();
-    canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.onContextLost();
-    });
-    canvas.addEventListener('webglcontextrestored', () => {
-      this.invalidate();
-      this.onContextRestored();
-    });
+    canvas.addEventListener('webglcontextlost', this.lose);
+    canvas.addEventListener('webglcontextrestored', this.restore);
   }
 
   /** 当前是否需要重绘。 */
@@ -215,11 +207,14 @@ export class LoomScene {
   resize(width: number, height: number): void {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(this.width, this.height, false);
+    this.renderer.setDrawingBufferSize(
+      this.width,
+      this.height,
+      Math.min(window.devicePixelRatio || 1, 2),
+    );
     this.rig.setAspect(this.width / this.height);
     if (this.model) {
-      this.rig.goTo(presetPose(this.model, this.view, this.rig.camera, this.aspect), false);
+      this.rig.refit(presetPose(this.model, this.view, this.rig.camera, this.aspect));
     }
     this.invalidate();
   }
@@ -250,10 +245,9 @@ export class LoomScene {
 
   /** 真正重绘一帧（若需要）。返回是否画了。 */
   render(): boolean {
-    if (!this.dirty) return false;
+    if (!this.dirty || this.lost) return false;
     this.dirty = false;
     this.renderer.render(this.scene, this.rig.camera);
-    this.onLayout();
     return true;
   }
 
@@ -264,6 +258,8 @@ export class LoomScene {
   }
 
   dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.lose);
+    this.canvas.removeEventListener('webglcontextrestored', this.restore);
     this.clear();
     this.rig.dispose();
     Object.values(this.materials).forEach((m) => m.dispose());
@@ -278,6 +274,13 @@ export class LoomScene {
     this.disposables = [];
     this.shaftGroups = [];
     this.anchors.clear();
+  }
+
+  /** 实例矩阵和实例色属于网格本身，释放几何体时也要一并释放。 */
+  private instances(geometry: BufferGeometry, material: Material, count: number): InstancedMesh {
+    const mesh = new InstancedMesh(geometry, material, count);
+    this.disposables.push(mesh, geometry);
+    return mesh;
   }
 
   private mesh(geometry: BufferGeometry, material: Material, part?: PartId): Mesh {
@@ -348,32 +351,13 @@ export class LoomScene {
     const weftPts = model.weftX.length + 1;
     maxPts = Math.max(maxPts, weftPts);
     const probe = maxWeftRows(model) + 2;
-    const reps = Math.ceil(probe / model.period) + 1;
-    this.weftPools = [];
-    for (const kind of ['ground', 'through', 'patch'] as const) {
-      const segs = model.segs.flat().filter((g) => model.streams[g.stream]?.kind === kind);
-      if (segs.length === 0) continue;
-      const lines =
-        kind === 'ground' ? probe + 2 : segs.length * reps + model.maxSegs + model.shuttles.length;
-      const points = kind === 'patch' ? Math.max(...segs.map((g) => g.i1 - g.i0 + 2)) : weftPts;
-      const batch = new TubeBatch(
-        Array.from({ length: lines }, () => ({
-          points,
-          radius: DIM.rWeft,
-          color: rgb(PALETTE.wefts.plain),
-          // 附加纬画成扁带：金线表示片金，彩纬也压扁一点，俯视时更显眼。
-          ...(kind === 'through' ? { flat: [0.45, 2.1] as [number, number] } : {}),
-          ...(kind === 'patch' ? { flat: [0.6, 1.9] as [number, number] } : {}),
-        })),
-        WEFT_RADIAL,
-        [0, 1, 0],
-      );
+    this.weftPools = createWeftPools(model);
+    for (const { kind, batch } of this.weftPools) {
       const mesh = new Mesh(batch.geometry, kind === 'through' ? M.weftShiny : M.weft);
-      mesh.userData.part = 'weft';
+      mesh.userData.part = kind === 'ground' ? 'weft' : 'suppWeft';
       this.setupDynamic(mesh, model);
       this.root.add(mesh);
       this.disposables.push(batch);
-      this.weftPools.push({ kind, batch, lines, keyOf: new Float64Array(lines).fill(NaN) });
     }
     this.scratch = new Float32Array(maxPts * 3);
 
@@ -382,8 +366,7 @@ export class LoomScene {
     if (model.streams.some((st) => st.kind === 'patch')) {
       const geo = new CylinderGeometry(0.035, 0.035, 0.28, 8);
       geo.rotateZ(Math.PI / 2);
-      this.disposables.push(geo);
-      this.bobbins = new InstancedMesh(geo, M.instanced, model.maxSegs);
+      this.bobbins = this.instances(geo, M.instanced, model.maxSegs);
       this.bobbins.frustumCulled = false;
       this.bobbins.userData.part = 'shuttle';
       this.bobbinStream.length = model.maxSegs;
@@ -396,8 +379,7 @@ export class LoomScene {
     if (model.weave.motif) {
       const plane = new PlaneGeometry(1, 1);
       plane.rotateX(-Math.PI / 2);
-      this.disposables.push(plane);
-      this.motif = new InstancedMesh(plane, M.motif, probe * model.weave.groups.length);
+      this.motif = this.instances(plane, M.motif, probe * model.weave.groups.length);
       this.motif.frustumCulled = false;
       this.motif.count = 0;
       this.root.add(this.motif);
@@ -419,8 +401,7 @@ export class LoomScene {
       this.setupDynamic(loopMesh, model);
       this.root.add(loopMesh);
       const ring = new TorusGeometry(DIM.rDoup + DIM.rLoop + 0.004, DIM.rLoop, 6, 14);
-      this.disposables.push(ring);
-      this.loopRings = new InstancedMesh(ring, M.instanced, model.loops.length);
+      this.loopRings = this.instances(ring, M.instanced, model.loops.length);
       this.loopRings.userData.part = 'loop';
       this.loopRings.frustumCulled = false;
       const c = new Color(PALETTE.loop);
@@ -436,9 +417,8 @@ export class LoomScene {
     // —— 综丝与综眼 ——
     const wireGeo = new CylinderGeometry(0.011, 0.011, 1, 5);
     const eyeGeo = new TorusGeometry(0.05, 0.012, 5, 10);
-    this.disposables.push(wireGeo, eyeGeo);
-    this.wireMesh = new InstancedMesh(wireGeo, M.instanced, model.wires.length);
-    this.eyeMesh = new InstancedMesh(eyeGeo, M.instanced, model.wires.length);
+    this.wireMesh = this.instances(wireGeo, M.instanced, model.wires.length);
+    this.eyeMesh = this.instances(eyeGeo, M.instanced, model.wires.length);
     this.wireMesh.frustumCulled = false;
     this.eyeMesh.frustumCulled = false;
     model.wires.forEach((w, i) => {
@@ -492,8 +472,7 @@ export class LoomScene {
       this.beater.add(this.box(span, 0.1, 0.1, xc, top, 0, M.woodDark, 'reed'));
       this.beater.add(this.box(span, 0.14, 0.12, xc, bottom, 0, M.woodDark, 'reed'));
       const dentGeo = new BoxGeometry(0.014, top - bottom, 0.06);
-      this.disposables.push(dentGeo);
-      const dents = new InstancedMesh(dentGeo, M.steel, model.dents.length);
+      const dents = this.instances(dentGeo, M.steel, model.dents.length);
       dents.userData.part = 'reed';
       model.dents.forEach((x, i) => {
         dents.setMatrixAt(i, this.mat4.makeTranslation(x, (top + bottom) / 2, 0));
@@ -669,64 +648,12 @@ export class LoomScene {
   private applyHighlight(): void {
     const { warps, warpMesh, model } = this;
     if (!warps || !warpMesh || !model) return;
-    const geo = warps.geometry;
-    geo.clearGroups();
-    model.ends.forEach((_, i) => {
-      const [start, count] = warps.indexRange[i] as [number, number];
-      const dim = this.highlight !== null && !this.highlight.has(i);
-      geo.addGroup(start, count, dim ? 1 : 0);
-    });
+    warps.groupByHighlight(this.highlight);
     // 半透明的线后画，免得挡住高亮的那组。
     warpMesh.renderOrder = this.highlight !== null ? 1 : 0;
   }
 
   // ———————————————————— 逐帧更新 ————————————————————
-
-  /** 卷布辊顶点之外的布，贴着辊面弯下去。原地改写 x、y、z。 */
-  private bend(buf: Float32Array, o: number, zr: number): void {
-    const z = buf[o + 2] as number;
-    if (z >= zr) return;
-    const R = DIM.rollerRadius;
-    const a = (zr - z) / R;
-    const rad = R + (buf[o + 1] as number);
-    buf[o + 1] = -R + rad * Math.cos(a);
-    buf[o + 2] = zr - rad * Math.sin(a);
-  }
-
-  /**
-   * 给一条纬线管上色。附加纬在布背的那几段（经线压在它上面）调暗，
-   * 俯视时浮在布面的金线、彩纬才显得出花纹。
-   */
-  private colorWeft(pool: WeftPool, line: number, frame: Frame, i: number): void {
-    const model = this.model;
-    if (!model) return;
-    const st = frame.weftStream[i] as number;
-    const base = rgb(PALETTE.wefts[model.streams[st]?.color ?? 'plain']);
-    if (pool.kind === 'ground') {
-      pool.batch.setColor(line, base);
-      return;
-    }
-    const row = frame.weftRow[i] as number;
-    const r = ((row % model.period) + model.period) % model.period;
-    const g = model.segs[r]?.[(frame.weftKey[i] as number) - row * model.maxSegs];
-    const wave = model.weftWave[r];
-    if (!g || !wave) {
-      pool.batch.setColor(line, base);
-      return;
-    }
-    const k = 0.5;
-    const back: [number, number, number] = [
-      base[0] * (1 - k) + BACK_TINT[0] * k,
-      base[1] * (1 - k) + BACK_TINT[1] * k,
-      base[2] * (1 - k) + BACK_TINT[2] * k,
-    ];
-    const m = g.i1 - g.i0 + 1;
-    pool.batch.setColor(line, base, (p) => {
-      const t = Math.min(Math.max(p - 1, 0), m - 1);
-      const xi = g.dir > 0 ? g.i0 + t : g.i1 - t;
-      return (wave[xi] as number) > 0 ? base : back;
-    });
-  }
 
   /** 把 core 算出的一帧写进网格。 */
   update(frame: Frame): void {
@@ -740,8 +667,7 @@ export class LoomScene {
       const src = frame.warps[ei] as Float32Array;
       const ns = e.stationZ.length;
       scratch.set(src.subarray(0, nf * 3));
-      for (let i = 0; i < nf && (scratch[i * 3 + 2] as number) < zr; i++)
-        this.bend(scratch, i * 3, zr);
+      for (let i = 0; i < nf && (scratch[i * 3 + 2] as number) < zr; i++) bend(scratch, i * 3, zr);
       let o = nf * 3;
       for (let i = nf; i < ns - 1; i++) {
         const p = (i - 1) * 3;
@@ -782,41 +708,7 @@ export class LoomScene {
     });
     warps.commit();
 
-    // 纬线：按纱的种类分进各池，管的颜色跟着纱走。
-    const used = this.weftPools.map(() => 0);
-    for (let i = 0; i < frame.weftCount; i++) {
-      const st = frame.weftStream[i] as number;
-      const stream = model.streams[st];
-      const pi = this.weftPools.findIndex((p) => p.kind === stream?.kind);
-      const pool = this.weftPools[pi];
-      if (!pool || !stream) continue;
-      const line = used[pi] as number;
-      if (line >= pool.lines) continue;
-      used[pi] = line + 1;
-      const key = frame.weftKey[i] as number;
-      if (pool.kind === 'ground' ? Number.isNaN(pool.keyOf[line]) : pool.keyOf[line] !== key) {
-        this.colorWeft(pool, line, frame, i);
-        pool.keyOf[line] = key;
-      }
-      const src = frame.wefts[i] as Float32Array;
-      const count = frame.weftPoints[i] as number;
-      if ((src[5] as number) < zr || (src[2] as number) < zr) {
-        scratch.set(src.subarray(0, count * 3));
-        for (let k = 0; k < count; k++) this.bend(scratch, k * 3, zr);
-        pool.batch.setLine(line, scratch, count);
-      } else {
-        pool.batch.setLine(line, src, count);
-      }
-    }
-    this.weftPools.forEach((pool, pi) => {
-      // 没用到的纬线收成一个点，藏进卷布辊里。
-      scratch[0] = 0;
-      scratch[1] = -DIM.rollerRadius;
-      scratch[2] = zr;
-      for (let line = used[pi] as number; line < pool.lines; line++)
-        pool.batch.setLine(line, scratch, 1);
-      pool.batch.commit();
-    });
+    updateWefts(this.weftPools, model, frame, scratch);
 
     // 挖梭的小纬管：只在投纬时出现在纱头上。
     if (this.bobbins) {
@@ -997,6 +889,11 @@ export class LoomScene {
     if (!model) return null;
     const ndc = new Vector2((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.rig.camera);
+    // 实例矩阵每帧变化。Three.js 的射线检测会复用首次绘制时的包围球，
+    // 小纬管在那时可能全部缩成了点。只在点选前刷新，避免逐帧求包围球。
+    for (const mesh of [this.bobbins, this.loopRings, this.wireMesh, this.eyeMesh]) {
+      mesh?.computeBoundingSphere();
+    }
     const hits = this.raycaster.intersectObjects(this.root.children, true);
     for (const hit of hits) {
       if (

@@ -43,6 +43,7 @@ import { ClothCard } from './cloth';
 import { h, icon } from './dom';
 import { LabelLayer } from './labels';
 import type { Rect } from './labels';
+import { RenderMetrics } from './metrics';
 import { MotifEditor } from './editor';
 import { motifCopy, motifPreview } from './motif';
 import { formatRoute, motifOf, parseRoute, scaleOf } from './route';
@@ -72,6 +73,10 @@ export interface LuoDebug {
   cpuMs(): number;
   /** 最近若干帧里，提交绘制（renderer.render）的平均耗时（毫秒）。 */
   drawMs(): number;
+  /** 分段耗时、连续帧间隔分位数和最近一次布样耗时（毫秒）。 */
+  timings(): ReturnType<RenderMetrics['timings']> & { clothMs: number };
+  /** 性能脚本预热后开始独立取样，不影响播放进度。 */
+  resetMetrics(): void;
   /** 上一帧的三角形数和绘制调用数。 */
   stats(): { triangles: number; calls: number };
   /** 相机位置（没有三维画面时为空）。 */
@@ -134,9 +139,8 @@ export class App {
   private raf = 0;
   private last = 0;
   private shownKey = '';
-  private frames: number[] = [];
-  private cpu: number[] = [];
-  private draw: number[] = [];
+  private metrics = new RenderMetrics();
+  private inView = true;
   private popOpener: HTMLElement | null = null;
   private tour: Tour | null = null;
   private size: [number, number] = [1, 1];
@@ -555,15 +559,14 @@ export class App {
           if (part) this.openPart(part, null);
           else this.closePart();
         };
-        scene.onLayout = () =>
-          this.labels.update(scene.labelAnchors(), this.size[0], this.size[1], this.blocked);
         scene.onContextLost = () => {
           this.lost.textContent = t.fallback.lost;
           this.lost.hidden = false;
+          this.syncActivity();
         };
         scene.onContextRestored = () => {
           this.lost.hidden = true;
-          this.schedule();
+          this.syncActivity();
         };
         this.scene = scene;
       } catch {
@@ -577,20 +580,22 @@ export class App {
       this.labels.setShown(false);
     }
 
-    new ResizeObserver(() => this.resize()).observe(this.viewport);
+    const sizes = new ResizeObserver(() => this.resize());
+    sizes.observe(this.viewport);
+    for (const el of this.viewport.querySelectorAll('.legend, .viewport__fs, .viewport__hint')) {
+      sizes.observe(el);
+    }
+    new IntersectionObserver((entries) => {
+      const visible = entries.at(-1)?.isIntersecting ?? false;
+      if (visible === this.inView) return;
+      this.inView = visible;
+      this.syncActivity();
+    }).observe(this.viewport);
     window.addEventListener('hashchange', () =>
       this.applyRoute(parseRoute(window.location.hash), true),
     );
     document.addEventListener('keydown', (e) => this.onKey(e));
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        cancelAnimationFrame(this.raf);
-        this.raf = 0;
-        this.last = 0;
-      } else {
-        this.schedule();
-      }
-    });
+    document.addEventListener('visibilitychange', () => this.syncActivity());
     document.addEventListener('fullscreenchange', () => this.syncMax());
     window
       .matchMedia('(prefers-color-scheme: dark)')
@@ -632,9 +637,13 @@ export class App {
         view: this.route.view,
         mode: this.mode,
       }),
-      fps: () => this.frames.length,
-      cpuMs: () => this.cpu.reduce((s, v) => s + v, 0) / Math.max(1, this.cpu.length),
-      drawMs: () => this.draw.reduce((s, v) => s + v, 0) / Math.max(1, this.draw.length),
+      fps: () => this.metrics.fps(performance.now()),
+      cpuMs: () => this.metrics.model.average() + this.metrics.mesh.average(),
+      drawMs: () => this.metrics.draw.average(),
+      timings: () => ({ ...this.metrics.timings(), clothMs: this.cloth.lastDrawMs }),
+      resetMetrics: () => {
+        this.metrics = new RenderMetrics();
+      },
       stats: () => this.scene?.stats() ?? { triangles: 0, calls: 0 },
       camera: () => this.scene?.rig.camera.position.toArray() ?? [],
       webgl: this.scene !== null,
@@ -845,7 +854,7 @@ export class App {
   private next(): void {
     this.tour?.notify('next');
     this.stepTarget = nextStage(this.model, this.state);
-    if (this.scene && !this.reduced) {
+    if (this.scene && !this.reduced && this.active) {
       this.mode = 'step';
     } else {
       // 没有动画可看（降级页或用户要求减少动态）时直接跳过去。
@@ -884,13 +893,30 @@ export class App {
     this.playBtn.setAttribute('aria-keyshortcuts', 'Space');
   }
 
+  private get active(): boolean {
+    return this.inView && !document.hidden && !this.scene?.contextLost;
+  }
+
+  /** 离屏或中断不改变用户的播放选择，回来后的首帧也不补走这段时间。 */
+  private syncActivity(): void {
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.last = 0;
+    this.metrics.suspend();
+    if (this.active) {
+      this.scene?.invalidate();
+      this.schedule();
+    }
+  }
+
   private schedule(): void {
-    if (this.raf || document.hidden) return;
+    if (this.raf || !this.active) return;
     this.raf = requestAnimationFrame(this.tick);
   }
 
   private readonly tick = (now: number): void => {
     this.raf = 0;
+    if (!this.active) return;
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0;
     this.last = now;
     let again = false;
@@ -915,25 +941,41 @@ export class App {
         scene.rig.tick(dt);
         again = true;
       }
-      const t0 = performance.now();
-      if (scene.render()) {
-        this.draw.push(performance.now() - t0);
-        if (this.draw.length > 120) this.draw.shift();
-        this.frames.push(now);
-        while (this.frames.length && now - (this.frames[0] as number) > 1000) this.frames.shift();
-      }
+      this.drawScene(scene);
     }
     if (again) this.schedule();
-    else this.last = 0;
+    else {
+      this.last = 0;
+      this.metrics.idle();
+    }
   };
+
+  private drawScene(scene: LoomScene): void {
+    const start = performance.now();
+    if (!scene.render()) return;
+    const submitted = performance.now();
+    this.metrics.draw.record(submitted - start);
+    this.metrics.rendered(submitted);
+    if (this.labelsOn) {
+      this.labels.update(
+        scene.labelAnchors(),
+        this.size[0],
+        this.size[1],
+        this.blocked,
+        this.state.stage,
+      );
+    }
+    this.metrics.labels.record(performance.now() - submitted);
+  }
 
   /** 把当前状态算成一帧，交给场景，并在阶段变化时更新文字。 */
   private applyState(force = false): void {
     const t0 = performance.now();
     computeFrame(this.model, this.state, this.frame);
+    const modeled = performance.now();
+    this.metrics.model.record(modeled - t0);
     this.scene?.update(this.frame);
-    this.cpu.push(performance.now() - t0);
-    if (this.cpu.length > 120) this.cpu.shift();
+    this.metrics.mesh.record(performance.now() - modeled);
 
     const { pick, stage, progress } = this.state;
     const key = `${this.route.weave}.${motifOf(this.route) ?? ''}:${pick}:${stage}`;
@@ -1004,7 +1046,9 @@ export class App {
     const w = this.viewport.clientWidth;
     const hgt = this.viewport.clientHeight;
     if (!w || !hgt) return;
+    const changed = w !== this.size[0] || hgt !== this.size[1];
     this.size = [w, hgt];
+    this.labels.resetWidths();
     // 图例、全屏按钮和操作提示占掉的角落，标签要让开。
     const box = this.viewport.getBoundingClientRect();
     this.blocked = [
@@ -1013,9 +1057,11 @@ export class App {
       const r = el.getBoundingClientRect();
       return [r.left - box.left, r.top - box.top, r.width, r.height];
     });
-    this.scene?.resize(w, hgt);
+    if (!this.scene) return;
+    if (changed) this.scene.resize(w, hgt);
+    else this.scene.invalidate();
     // 尺寸变了要立刻重画，否则画布会闪一下空白。
-    this.scene?.render();
+    if (this.active && this.model) this.drawScene(this.scene);
   }
 
   private openPart(id: PartId, opener: HTMLElement | null): void {

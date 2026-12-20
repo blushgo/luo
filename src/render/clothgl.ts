@@ -11,13 +11,12 @@ import {
 } from './clothshaders';
 import { dyeColors, DYE_PATTERNS } from './dyes';
 import type { Dye } from './dyes';
+import { samplesPerAxis } from './sampling';
 import { SILK, lightVector } from './swatch2d';
 import type { FabricLook } from './swatch2d';
 
 /** 细丝绕着纱轴转：每走一个模型单位，丝在截面上挪过这么多根（与 swatch2d 相同）。 */
 const FILAMENT_TWIST = 1.6;
-/** 取样点总数的上限：再多，几张记几何的纹理太占显存。 */
-const MAX_SAMPLES = 4_500_000;
 /** 影子的底稿抹开时前后各取几个纹素：底稿按这个数放粗。 */
 const BLUR_TAPS = 4;
 
@@ -50,7 +49,8 @@ export interface ClothView {
 export class ClothGL {
   readonly canvas: HTMLCanvasElement;
   /** 上下文丢了：之后画不了，调用的一方改用 CPU 的画法。 */
-  lost = false;
+  private lost = false;
+  onLost: (() => void) | null = null;
   /** 最近一次 draw 有没有重做几何那一步（纱的位置或画面大小变了才重做；它比只换光费时得多）。 */
   redrew = false;
   private readonly gl: WebGL2RenderingContext;
@@ -105,10 +105,15 @@ export class ClothGL {
     });
     if (!gl) throw new Error('没有 WebGL2');
     this.gl = gl;
-    this.canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.lost = true;
-    });
+    this.canvas.addEventListener(
+      'webglcontextlost',
+      (e) => {
+        e.preventDefault();
+        this.lost = true;
+        this.onLost?.();
+      },
+      { once: true },
+    );
     this.top = program(gl, SEGMENT_VERT, TOP_FRAG);
     this.under = program(gl, SEGMENT_VERT, UNDER_FRAG);
     this.cover = program(gl, SCREEN_VERT, COVER_FRAG);
@@ -134,6 +139,31 @@ export class ClothGL {
     gl.disable(gl.BLEND);
     gl.disable(gl.DITHER);
     gl.depthFunc(gl.LESS);
+  }
+
+  dispose(): void {
+    this.onLost = null;
+    this.lost = true;
+    const { gl } = this;
+    if (gl.isContextLost()) return;
+    gl.useProgram(null);
+    for (const p of [this.top, this.under, this.cover, this.blur, this.shade])
+      gl.deleteProgram(p.id);
+    for (const fb of [this.fbTop, this.fbUnder, this.fbCover0, this.fbCover1])
+      gl.deleteFramebuffer(fb);
+    gl.deleteRenderbuffer(this.depth);
+    for (const tex of [
+      this.nodes,
+      this.segs,
+      this.yarns,
+      this.gA,
+      this.gB,
+      this.gC,
+      this.gU,
+      this.cover0,
+      this.cover1,
+    ])
+      gl.deleteTexture(tex);
   }
 
   /** 换一个循环单元（换组织、花样时）。之后要再给一次位置。 */
@@ -165,12 +195,7 @@ export class ClothGL {
     const perUnit = outW / view.width;
     // 取样数：太多就减，纹理也不能超过显卡的上限。
     const { limit } = this;
-    let ss = Math.max(1, Math.min(3, Math.round(view.samples)));
-    while (
-      ss > 1 &&
-      (outW * outH * ss * ss > MAX_SAMPLES || outW * ss > limit || outH * ss > limit)
-    )
-      ss--;
+    const ss = samplesPerAxis(outW, outH, view.samples, limit);
     const W = outW * ss;
     const H = outH * ss;
     const scale = perUnit * ss;
@@ -384,6 +409,8 @@ export class ClothGL {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+        throw new Error('阴影帧缓冲不完整');
     }
   }
 }
@@ -407,6 +434,7 @@ function program(gl: WebGL2RenderingContext, vert: string, frag: string): Progra
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
       throw new Error(`着色器编译不过：${gl.getShaderInfoLog(shader) ?? ''}`);
     gl.attachShader(id, shader);
+    gl.deleteShader(shader);
   }
   gl.linkProgram(id);
   if (!gl.getProgramParameter(id, gl.LINK_STATUS))
