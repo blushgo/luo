@@ -53,3 +53,40 @@ test('工业织机在窗口缩放和 WebGL 上下文恢复后仍可操作', asyn
   expect(metric.triangles).toBeGreaterThan(10000);
   expect(metric.calls).toBeLessThan(160);
 });
+
+test('转动时画布尺寸轻微变化，调整绘图缓冲的同一帧必须画出整机', async ({ page }) => {
+  await page.goto('/?mode=industrial');
+  const canvas = page.locator('.machine__canvas');
+  await expect(canvas).toHaveAttribute('data-ready', 'true', { timeout: 20000 });
+  await settle(page);
+
+  const coverage = await page.evaluate(async () => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.machine__canvas')!;
+    const sample = document.createElement('canvas');
+    sample.width = sample.height = 32;
+    const ctx = sample.getContext('2d', { willReadFrequently: true })!;
+    const counts: number[] = [];
+    // 在浏览器合成前读取这一帧。只等下一帧再截图会漏掉短暂的空白。
+    const observer = new MutationObserver(() => {
+      ctx.clearRect(0, 0, 32, 32);
+      ctx.drawImage(canvas, 0, 0, 32, 32);
+      const pixels = ctx.getImageData(0, 0, 32, 32).data;
+      let count = 0;
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i]! > 128) count++;
+      counts.push(count);
+    });
+    observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+    const h = canvas.clientHeight;
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    for (let i = 0; i < 6; i++) {
+      canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+      canvas.style.height = h + (i % 2 === 0 ? 1 : 0) + 'px';
+      await frame();
+      await frame();
+    }
+    observer.disconnect();
+    return counts;
+  });
+  expect(coverage).toHaveLength(6);
+  expect(Math.min(...coverage)).toBeGreaterThan(20);
+});

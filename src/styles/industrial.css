@@ -17,12 +17,29 @@
   background: radial-gradient(ellipse at 48% 34%, #fdfdf8 0%, #eff1eb 46%, var(--studio) 85%);
   color-scheme: light;
 }
+/* 渐隐只作用于静态背景层，拖动期间不对 WebGL 画布逐帧做遮罩。 */
+@supports (mask-image: linear-gradient(black, transparent)) {
+  .machine::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: inherit;
+    pointer-events: none;
+    --fade: calc((100% - var(--top) - var(--bottom)) * 0.03);
+    mask-image: linear-gradient(
+      black var(--top),
+      transparent calc(var(--top) + var(--fade)),
+      transparent calc(100% - var(--bottom) - var(--fade)),
+      black calc(100% - var(--bottom))
+    );
+  }
+}
 .machine__canvas {
   position: absolute;
+  z-index: -1;
   inset: var(--top) 0 var(--bottom);
   width: 100%;
   height: calc(100% - var(--top) - var(--bottom));
-  mask-image: linear-gradient(transparent, black 3%, black 97%, transparent);
   touch-action: none;
   cursor: grab;
   outline-offset: -4px;
@@ -56,7 +73,6 @@
   z-index: -1;
   background: rgba(242, 244, 239, 0.94);
   border-radius: 14px;
-  backdrop-filter: blur(12px);
   box-shadow: 0 4px 16px #253f3912;
 }
 .machine__title span {

@@ -64,6 +64,9 @@ export class IndustrialScene {
   private view: IndustrialView = 'whole';
   private frame = 0;
   private previous = 0;
+  private width = 0;
+  private height = 0;
+  private pixelRatio = 0;
   private suspended = false;
   private ready = false;
 
@@ -108,21 +111,23 @@ export class IndustrialScene {
     this.world.add(this.sun, this.sun.target, rim, new HemisphereLight(0xe3efff, 0xecd6b8, 0.53));
     this.world.add(floorShade());
     this.environment();
-    this.observer = new ResizeObserver(() => this.resize());
+    this.observer = new ResizeObserver(() => this.request());
     this.observer.observe(canvas);
     canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       this.suspended = true;
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
       this.canvas.dataset.ready = 'false';
       this.onLost(true);
     });
     canvas.addEventListener('webglcontextrestored', () => {
       this.suspended = false;
       this.environment();
-      this.resize();
+      this.width = 0;
+      this.request();
       this.onLost(false);
     });
-    this.resize();
   }
 
   private environment() {
@@ -155,17 +160,21 @@ export class IndustrialScene {
     this.renderer.shadowMap.needsUpdate = true;
     this.request();
   }
-  private resize() {
+
+  // 修改画布尺寸会清空 WebGL 缓冲。观察器只请求下一帧，等到真正绘制时再调整尺寸。
+  private fitBuffer() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     if (!w || !h) return;
-    this.renderer.setPixelRatio(
-      Math.min(Math.max(1.5, window.devicePixelRatio), 2, Math.sqrt(4300000 / w / h)),
-    );
-    this.renderer.setSize(w, h, false);
+    const ratio = Math.min(Math.max(1.5, window.devicePixelRatio), 2, Math.sqrt(4300000 / w / h));
+    if (w === this.width && h === this.height && ratio === this.pixelRatio) return;
+    this.width = w;
+    this.height = h;
+    this.pixelRatio = ratio;
+    this.renderer.setDrawingBufferSize(w, h, ratio);
     this.rig.setAspect(w / h);
     this.rig.refit(industrialPose(this.view, this.rig.camera));
-    this.request();
   }
+
   focus(id: IndustrialView) {
     this.view = id;
     this.rig.goTo(industrialPose(id, this.rig.camera), !this.reduce.matches);
@@ -178,8 +187,9 @@ export class IndustrialScene {
       this.frame = requestAnimationFrame(this.render);
   }
   private render = (now: number) => {
-    this.frame = 0;
     if (this.suspended) return;
+    this.fitBuffer();
+    this.frame = 0;
     const dt = this.previous ? Math.min(0.075, (now - this.previous) / 1000) : 1 / 60;
     this.previous = now;
     if (this.rig.animating) this.rig.tick(dt);
@@ -193,6 +203,6 @@ export class IndustrialScene {
         ms: performance.now() - start,
       });
     }
-    this.canvas.dataset.ready = 'true';
+    if (this.canvas.dataset.ready !== 'true') this.canvas.dataset.ready = 'true';
   };
 }
