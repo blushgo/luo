@@ -289,3 +289,7 @@ npm run font
 4. UNESCO, “Sericulture and silk craftsmanship of China”，人类非物质文化遗产代表作名录，2009 年列入。<https://ich.unesco.org/en/RL/sericulture-and-silk-craftsmanship-of-china-00197>
 
 three.js 以 MIT 许可使用。
+
+## 项目许可
+
+本项目的原创代码采用 [MIT + NO CLAUDE License（MITNC-1.0）](./LICENSE)。第三方内容不适用该许可：three.js 保留 MIT 许可，自托管的 Noto Serif SC 字体保留 [SIL Open Font License](./src/assets/fonts/OFL.txt)。
